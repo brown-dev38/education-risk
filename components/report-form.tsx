@@ -1,11 +1,13 @@
 "use client";
 
 import { Button, Card, Checkbox, Col, DatePicker, Form, Input, Row, Select, Steps, Switch, Upload } from "antd";
+import type { UploadFile } from "antd";
 import { Paperclip, ShieldCheck, Siren } from "lucide-react";
 import { useRouter } from "next/navigation";
+import { useState } from "react";
 import toast from "react-hot-toast";
-import type { Dayjs } from "dayjs";
-import { categories } from "@/lib/mock-data";
+import dayjs, { type Dayjs } from "dayjs";
+import { submitReport } from "@/actions/reports";
 
 type FormValues = {
   title: string;
@@ -17,15 +19,48 @@ type FormValues = {
   isAnonymous: boolean;
 };
 
-export default function ReportForm() {
+const MAX_MB = 10;
+
+export default function ReportForm({
+  categories,
+  accept,
+  maxFiles,
+}: {
+  categories: { id: number; name: string }[];
+  accept: string;
+  maxFiles: number;
+}) {
   const [form] = Form.useForm<FormValues>();
   const router = useRouter();
   const isUrgent = Form.useWatch("isUrgent", form);
+  const [files, setFiles] = useState<UploadFile[]>([]);
+  const [submitting, setSubmitting] = useState(false);
 
-  const onFinish = () => {
-    // TODO: เปลี่ยนเป็น Server Action submitReport เมื่อเชื่อมฐานข้อมูล
-    toast.success("ส่งรายงานแล้ว (ตัวอย่าง: ยังไม่บันทึกลงฐานข้อมูล)");
-    form.resetFields();
+  const onFinish = async (v: FormValues) => {
+    const fd = new FormData();
+    fd.set("title", v.title);
+    fd.set("categoryId", String(v.categoryId));
+    fd.set("occurredAt", v.occurredAt.toISOString());
+    fd.set("location", v.location ?? "");
+    fd.set("description", v.description);
+    fd.set("isUrgent", String(!!v.isUrgent));
+    fd.set("isAnonymous", String(!!v.isAnonymous));
+    for (const f of files) if (f.originFileObj) fd.append("files", f.originFileObj);
+
+    setSubmitting(true);
+    try {
+      const res = await submitReport(fd);
+      if (!res.ok) {
+        toast.error(res.error);
+        return;
+      }
+      toast.success(`ส่งรายงานแล้ว เลขที่ ${res.code}`);
+      router.push(`/reports/${res.id}`);
+    } catch {
+      toast.error("ส่งรายงานไม่สำเร็จ (ไฟล์อาจใหญ่เกินไป) กรุณาลองใหม่");
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -41,10 +76,11 @@ export default function ReportForm() {
         <Col xs={24} lg={16}>
           <Card>
             <Form<FormValues>
+              disabled={submitting}
               form={form}
               layout="vertical"
               requiredMark="optional"
-              initialValues={{ isUrgent: false, isAnonymous: false }}
+              initialValues={{ isUrgent: false, isAnonymous: false, occurredAt: dayjs() }}
               onFinish={onFinish}
             >
               <Form.Item name="title" label="หัวข้อเหตุการณ์" rules={[{ required: true, message: "กรุณาระบุหัวข้อ" }]}>
@@ -57,6 +93,7 @@ export default function ReportForm() {
                     <Select
                       placeholder="เลือกหมวดหมู่"
                       options={categories.map((c) => ({ value: c.id, label: c.name }))}
+                      showSearch={{ optionFilterProp: "label" }}
                     />
                   </Form.Item>
                 </Col>
@@ -66,7 +103,12 @@ export default function ReportForm() {
                     label="วันและเวลาที่เกิดเหตุ"
                     rules={[{ required: true, message: "กรุณาระบุวันที่เกิดเหตุ" }]}
                   >
-                    <DatePicker showTime={{ format: "HH:mm" }} format="D MMM BBBB HH:mm" className="w-full" />
+                    <DatePicker
+                      showTime={{ format: "HH:mm" }}
+                      format="D MMM BBBB HH:mm"
+                      className="w-full"
+                      disabledDate={(d) => d.isAfter(dayjs(), "day")}
+                    />
                   </Form.Item>
                 </Col>
               </Row>
@@ -88,10 +130,23 @@ export default function ReportForm() {
                 />
               </Form.Item>
 
-              <Form.Item label="หลักฐานประกอบ" extra="รองรับรูปภาพ, PDF, Word ไม่เกิน 10 MB ต่อไฟล์">
-                <Upload.Dragger multiple beforeUpload={() => false} accept="image/*,.pdf,.doc,.docx">
+              <Form.Item label="หลักฐานประกอบ" extra={`รูปภาพ, PDF, Word, Excel ไม่เกิน ${MAX_MB} MB ต่อไฟล์ สูงสุด ${maxFiles} ไฟล์`}>
+                <Upload.Dragger
+                  multiple
+                  accept={accept}
+                  fileList={files}
+                  maxCount={maxFiles}
+                  beforeUpload={(file) => {
+                    if (file.size > MAX_MB * 1024 * 1024) {
+                      toast.error(`${file.name} ใหญ่เกิน ${MAX_MB} MB`);
+                      return Upload.LIST_IGNORE;
+                    }
+                    return false;
+                  }}
+                  onChange={({ fileList }) => setFiles(fileList)}
+                >
                   <div className="flex flex-col items-center gap-1 py-2 text-ink-muted">
-                    <Paperclip size={22} className="text-purple" />
+                    <Paperclip size={22} className="text-primary" />
                     <span className="text-sm">ลากไฟล์มาวาง หรือคลิกเพื่อเลือกไฟล์</span>
                   </div>
                 </Upload.Dragger>
@@ -99,16 +154,16 @@ export default function ReportForm() {
 
               <div
                 className={`mb-4 rounded-xl border p-4 transition-colors ${
-                  isUrgent ? "border-[#F3C9CC] bg-[#FDF1F2]" : "border-line bg-purple-mist/50"
+                  isUrgent ? "border-alert-border bg-alert-bg" : "border-line bg-mint/60"
                 }`}
               >
                 <div className="flex items-start justify-between gap-4">
                   <div>
                     <div className="flex items-center gap-1.5 font-medium text-ink">
-                      <Siren size={16} className="text-[#B4232C]" /> เหตุเร่งด่วน
+                      <Siren size={16} className="text-error-text" /> เหตุเร่งด่วน
                     </div>
                     <div className="mt-0.5 text-sm text-ink-muted">
-                      มีผู้ได้รับอันตราย หรือต้องการความช่วยเหลือทันที ระบบจะแจ้งเลขานุการและหัวหน้าหน่วยงานทันที
+                      มีผู้ได้รับอันตราย หรือต้องการความช่วยเหลือทันที ระบบจะแจ้งเลขานุการทันที
                     </div>
                   </div>
                   <Form.Item name="isUrgent" valuePropName="checked" noStyle>
@@ -118,12 +173,12 @@ export default function ReportForm() {
               </div>
 
               <Form.Item name="isAnonymous" valuePropName="checked">
-                <Checkbox>ไม่เปิดเผยชื่อผู้รายงานต่อหน่วยงานและคณะกรรมการ (เลขานุการยังเห็นชื่อ)</Checkbox>
+                <Checkbox>ไม่เปิดเผยชื่อผู้รายงานต่อคณะกรรมการ (เลขานุการยังเห็นชื่อ)</Checkbox>
               </Form.Item>
 
               <div className="flex justify-end gap-2 border-t border-line pt-4">
                 <Button onClick={() => router.back()}>ยกเลิก</Button>
-                <Button type="primary" htmlType="submit" danger={!!isUrgent}>
+                <Button type="primary" htmlType="submit" danger={!!isUrgent} loading={submitting}>
                   {isUrgent ? "ส่งรายงานเร่งด่วน" : "ส่งรายงาน"}
                 </Button>
               </div>
@@ -139,14 +194,14 @@ export default function ReportForm() {
                 size="small"
                 current={0}
                 items={[
-                  { title: "เลขานุการคัดกรอง", content: "มอบหมายหน่วยงานตนเองหรือหน่วยงานที่เกี่ยวข้อง" },
+                  { title: "เลขานุการคัดกรอง", content: "ประเมินเบื้องต้นและส่งให้หน่วยงานที่เกี่ยวข้อง" },
                   { title: "หน่วยงานแก้ไข", content: "ดำเนินการแก้ไขพร้อมรายงานผล" },
-                  { title: "ประเมิน Risk Matrix", content: "หากยังรุนแรง เกิดบ่อย หรือยุติไม่ได้ จะเข้าคณะกรรมการ" },
+                  { title: "ประเมิน Risk Matrix", content: "คะแนนสูง (≥ 10) เกิดซ้ำบ่อย หรือยุติไม่ได้ จะนำเข้าที่ประชุมคณะกรรมการ" },
                   { title: "แจ้งผลและปิดเรื่อง", content: "คุณจะได้รับแจ้งผลเมื่อปิดเรื่อง" },
                 ]}
               />
             </Card>
-            <div className="flex gap-3 rounded-xl bg-green-mist p-4 text-sm text-green-deep">
+            <div className="flex gap-3 rounded-xl bg-mint p-4 text-sm text-green-dark">
               <ShieldCheck size={20} className="shrink-0" />
               <span>ข้อมูลผู้รายงานถูกเก็บเป็นความลับ ใช้เพื่อติดตามและแจ้งผลการดำเนินการเท่านั้น</span>
             </div>

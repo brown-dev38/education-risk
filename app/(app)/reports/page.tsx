@@ -1,8 +1,29 @@
 import type { Metadata } from "next";
-import ComingSoon from "@/components/coming-soon";
+import { redirect } from "next/navigation";
+import PageHeader from "@/components/page-header";
+import ExportButton from "@/components/reports/export-button";
+import ReportTable from "@/components/reports/report-table";
+import { getCurrentUser, hasRole } from "@/lib/auth";
+import { isStatus } from "@/lib/constants";
+import { canExport } from "@/lib/access";
+import { listReports } from "@/lib/queries";
 
 export const metadata: Metadata = { title: "เรื่องทั้งหมด" };
 
-export default function Page() {
-  return <ComingSoon title="เรื่องทั้งหมด" description="รายการเรื่องพร้อมตัวกรองตามสถานะ หน่วยงาน หมวดหมู่ และระดับความเสี่ยง (อยู่ระหว่างพัฒนา)" />;
+export default async function ReportsPage({ searchParams }: PageProps<"/reports">) {
+  const user = await getCurrentUser();
+  if (!hasRole(user, "SECRETARY", "ADMIN", "COMMITTEE")) redirect("/my-reports");
+
+  const sp = await searchParams;
+  const status = isStatus(sp.status) ? sp.status : undefined;
+  const q = typeof sp.q === "string" ? sp.q.trim().slice(0, 100) : undefined;
+  const rows = await listReports(user, { status, urgent: sp.urgent === "1", q });
+
+  const scope = "ทุกเรื่องในระบบ";
+  return (
+    <div className="mx-auto max-w-350">
+      <PageHeader title="เรื่องทั้งหมด" description={`${scope} · ${rows.length} เรื่อง`} extra={canExport(user) && <ExportButton />} />
+      <ReportTable rows={rows} showFilters emptyText="ไม่พบเรื่องตามเงื่อนไข" />
+    </div>
+  );
 }

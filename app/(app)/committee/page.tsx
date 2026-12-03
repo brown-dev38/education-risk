@@ -1,8 +1,14 @@
 import type { Metadata } from "next";
-import ComingSoon from "@/components/coming-soon";
+import { redirect } from "next/navigation";
+import CommitteeView from "@/components/committee/committee-view";
+import { getCurrentUser, hasRole } from "@/lib/auth";
+import { listCommitteeBoard, listMeetings, listPendingAgenda } from "@/lib/queries";
 
 export const metadata: Metadata = { title: "วาระคณะกรรมการ" };
 
-export default function Page() {
-  return <ComingSoon title="วาระคณะกรรมการ" description="เรื่องที่รอคณะกรรมการพิจารณาและกำหนดมาตรการ (อยู่ระหว่างพัฒนา)" />;
+export default async function CommitteePage() {
+  const user = await getCurrentUser();
+  if (!hasRole(user, "SECRETARY", "ADMIN", "COMMITTEE")) redirect("/dashboard");
+  const [meetings, pending, { watch }] = await Promise.all([listMeetings(), listPendingAgenda(), listCommitteeBoard()]);
+  return <CommitteeView meetings={meetings} pending={pending} watch={watch} canManage={hasRole(user, "SECRETARY", "ADMIN")} />;
 }

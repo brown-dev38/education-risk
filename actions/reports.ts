@@ -1,0 +1,341 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { fail, int, str, date, type ActionResult } from "@/lib/action-result";
+import { getCurrentUser, requireRole } from "@/lib/auth";
+import { buddhistYear, nextCode } from "@/lib/codes";
+import { notify, usersWithRole } from "@/lib/notify";
+import { prisma } from "@/lib/prisma";
+import { recurrenceFor } from "@/lib/recurrence";
+import { calcScore, committeeTriggers, isScale, levelOf, TRIGGER_LABEL } from "@/lib/risk";
+import { getRiskSettings } from "@/lib/settings";
+import { removeFiles, saveFiles, validateFiles } from "@/lib/storage";
+import { errorMessage, transition, WorkflowError } from "@/lib/workflow-server";
+
+/* ------------------------------------------------------------------ */
+/* รายงานเหตุการณ์ (ทุก role)                                          */
+/* ------------------------------------------------------------------ */
+
+export async function submitReport(formData: FormData): Promise<ActionResult<{ id: number; code: string }>> {
+  const user = await getCurrentUser();
+
+  const title = str(formData.get("title"), 200);
+  const description = str(formData.get("description"), 5000);
+  const location = str(formData.get("location"), 300) || null;
+  const categoryId = int(formData.get("categoryId"));
+  const occurredAt = date(formData.get("occurredAt"));
+  const isUrgent = formData.get("isUrgent") === "true";
+  const isAnonymous = formData.get("isAnonymous") === "true";
+  const files = formData.getAll("files").filter((f): f is File => f instanceof File && f.size > 0);
+
+  if (!title) return fail("กรุณาระบุหัวข้อ");
+  if (!description) return fail("กรุณาอธิบายเหตุการณ์");
+  if (categoryId == null) return fail("กรุณาเลือกหมวดหมู่");
+  if (!occurredAt) return fail("กรุณาระบุวันที่เกิดเหตุ");
+  if (occurredAt.getTime() > Date.now() + 5 * 60_000) return fail("วันที่เกิดเหตุต้องไม่เป็นอนาคต");
+  const fileError = validateFiles(files);
+  if (fileError) return fail(fileError);
+
+  const category = await prisma.riskCategory.findFirst({ where: { id: categoryId, active: true } });
+  if (!category) return fail("ไม่พบหมวดหมู่ที่เลือก");
+
+  const stored = await saveFiles(files);
+  try {
+    const report = await createWithCode(async (code) =>
+      prisma.$transaction(async (tx) => {
+        const r = await tx.riskReport.create({
+          data: {
+            code,
+            title,
+            description,
+            location,
+            categoryId,
+            occurredAt,
+            isUrgent,
+            isAnonymous,
+            reporterId: user.id,
+            attachments: {
+              create: stored.map((s) => ({ ...s, stage: "SUBMITTED" as const, uploadedById: user.id })),
+            },
+          },
+        });
+        await tx.statusHistory.create({ data: { reportId: r.id, from: null, to: "SUBMITTED", actorId: user.id } });
+        const secretaries = [...(await usersWithRole(tx, "SECRETARY")), ...(await usersWithRole(tx, "ADMIN"))];
+        await notify(
+          tx,
+          secretaries,
+          isUrgent ? `🚨 เหตุเร่งด่วน ${code}: ${title}` : `เรื่องใหม่รอคัดกรอง ${code}: ${title}`,
+          r.id,
+          user.id,
+        );
+        return r;
+      }),
+    );
+    revalidatePath("/", "layout");
+    return { ok: true, id: report.id, code: report.code };
+  } catch (e) {
+    await removeFiles(stored.map((s) => s.storageKey));
+    return fail(errorMessage(e));
+  }
+}
+
+/** สร้างเลขที่ ER-2569-0001 ถ้าชน unique (ส่งพร้อมกัน) ลองใหม่ */
+async function createWithCode<T>(create: (code: string) => Promise<T>): Promise<T> {
+  const prefix = `ER-${buddhistYear()}-`;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const last = await prisma.riskReport.findFirst({
+      where: { code: { startsWith: prefix } },
+      orderBy: { code: "desc" },
+      select: { code: true },
+    });
+    try {
+      return await create(nextCode("ER", last?.code, 4));
+    } catch (e) {
+      if ((e as { code?: string }).code === "P2002") continue;
+      throw e;
+    }
+  }
+  throw new Error("สร้างเลขที่เรื่องไม่สำเร็จ");
+}
+
+/* ------------------------------------------------------------------ */
+/* คัดกรอง: ผูกทะเบียน + ประเมินเบื้องต้น + มอบหมาย (SECRETARY)          */
+/* ------------------------------------------------------------------ */
+
+export type ScreenInput = {
+  reportId: number;
+  riskMode: "existing" | "new";
+  riskId?: number;
+  newRisk?: { title: string; description: string; categoryId: number; ownerDepartmentId: number };
+  likelihood: number;
+  impact: number;
+  /** ปรับระดับปัจจุบันของรายการทะเบียนเป็นค่าประเมินนี้ */
+  updateRegister: boolean;
+  departmentId: number;
+  dueDate: string;
+  screeningNote?: string;
+};
+
+export async function screenReport(input: ScreenInput): Promise<ActionResult<{ committeeWatch: boolean }>> {
+  const user = await requireRole("SECRETARY", "ADMIN");
+
+  if (!isScale(input.likelihood) || !isScale(input.impact)) return fail("กรุณาประเมินโอกาสเกิดและผลกระทบ (1–5)");
+  const departmentId = int(input.departmentId);
+  if (departmentId == null) return fail("กรุณาเลือกหน่วยงานรับผิดชอบ");
+  const dueDate = date(input.dueDate);
+  if (!dueDate) return fail("กรุณาระบุกำหนดเสร็จ");
+  const dept = await prisma.department.findFirst({ where: { id: departmentId, active: true } });
+  if (!dept) return fail("ไม่พบหน่วยงานที่เลือก");
+
+  const score = calcScore(input.likelihood, input.impact);
+  const level = levelOf(score);
+  const settings = await getRiskSettings();
+  let committeeWatch = false;
+
+  try {
+    await transition(input.reportId, "assign", user, async (tx, report) => {
+      // 1) รายการทะเบียน
+      let riskId: number;
+      if (input.riskMode === "new") {
+        const nr = input.newRisk;
+        if (!nr?.title?.trim() || !nr.description?.trim()) throw new WorkflowError("กรุณากรอกชื่อและรายละเอียดรายการทะเบียนใหม่");
+        const prefix = `RR-${buddhistYear()}-`;
+        const last = await tx.riskRegister.findFirst({
+          where: { code: { startsWith: prefix } },
+          orderBy: { code: "desc" },
+          select: { code: true },
+        });
+        const created = await tx.riskRegister.create({
+          data: {
+            code: nextCode("RR", last?.code, 3),
+            title: nr.title.trim().slice(0, 200),
+            description: nr.description.trim().slice(0, 5000),
+            categoryId: nr.categoryId,
+            ownerDepartmentId: nr.ownerDepartmentId,
+            currentLikelihood: input.likelihood,
+            currentImpact: input.impact,
+            currentScore: score,
+            currentLevel: level,
+          },
+        });
+        riskId = created.id;
+      } else {
+        const existing = input.riskId != null ? await tx.riskRegister.findUnique({ where: { id: input.riskId } }) : null;
+        if (!existing || existing.status === "RETIRED") throw new WorkflowError("กรุณาเลือกรายการทะเบียนที่ใช้งานอยู่");
+        riskId = existing.id;
+        if (input.updateRegister) {
+          await tx.riskRegister.update({
+            where: { id: riskId },
+            data: { currentLikelihood: input.likelihood, currentImpact: input.impact, currentScore: score, currentLevel: level },
+          });
+        }
+      }
+
+      // 2) การเกิดซ้ำ: เรื่องอื่นในทะเบียนเดียวกัน + เรื่องนี้
+      const recurrenceCount = await recurrenceFor(tx, {
+        riskId,
+        report,
+        asOf: report.occurredAt,
+        windowDays: settings.recurrenceWindowDays,
+      });
+
+      // 3) ธงเฝ้าระวังกรรมการ (ประเมินเบื้องต้นเข้าเกณฑ์ 5.5)
+      const triggers = committeeTriggers({ score, recurrenceCount }, settings);
+      committeeWatch = triggers.length > 0;
+
+      await tx.riskAssessment.create({
+        data: {
+          reportId: report.id,
+          round: 0,
+          stage: "INITIAL",
+          likelihood: input.likelihood,
+          impact: input.impact,
+          score,
+          level,
+          recurrenceCount,
+          triggers,
+          needsCommittee: committeeWatch,
+          systemSuggested: committeeWatch,
+          assessedById: user.id,
+        },
+      });
+
+      // หน่วยงานแก้ไขนอกระบบ: แจ้งผู้รายงานว่าเรื่องถูกส่งให้หน่วยงานแล้ว
+      await notify(tx, [report.reporterId], `เรื่อง ${report.code} ส่งให้${dept.name}ดำเนินการแล้ว`, report.id, user.id);
+      if (committeeWatch) {
+        const committee = await usersWithRole(tx, "COMMITTEE");
+        await notify(
+          tx,
+          committee,
+          `เฝ้าระวัง ${report.code}: ${triggers.map((t) => TRIGGER_LABEL[t]).join(", ")}`,
+          report.id,
+          user.id,
+        );
+      }
+
+      return {
+        note: `มอบหมาย ${dept.name} · ประเมินเบื้องต้น ${input.likelihood}×${input.impact}=${score}`,
+        data: {
+          riskId,
+          departmentId,
+          dueDate,
+          screeningNote: input.screeningNote?.trim().slice(0, 5000) || null,
+          committeeWatch,
+        },
+      };
+    });
+  } catch (e) {
+    return fail(errorMessage(e));
+  }
+
+  revalidatePath("/", "layout");
+  return { ok: true, committeeWatch };
+}
+
+/* ------------------------------------------------------------------ */
+/* ส่งต่อภายนอก (SECRETARY)                                            */
+/* ------------------------------------------------------------------ */
+
+export type ReferInput = { reportId: number; organization: string; letterNo?: string; sentAt: string; note?: string };
+
+export async function referReport(input: ReferInput): Promise<ActionResult> {
+  const user = await requireRole("SECRETARY", "ADMIN");
+  const organization = input.organization?.trim().slice(0, 200);
+  const sentAt = date(input.sentAt);
+  if (!organization) return fail("กรุณาระบุหน่วยงานภายนอก");
+  if (!sentAt) return fail("กรุณาระบุวันที่ส่ง");
+
+  try {
+    await transition(input.reportId, "refer", user, async (tx, report) => {
+      await tx.externalReferral.create({
+        data: { reportId: report.id, organization, letterNo: input.letterNo?.trim().slice(0, 100) || null, sentAt },
+      });
+      await notify(tx, [report.reporterId], `เรื่อง ${report.code} ส่งต่อให้ ${organization} ดำเนินการ`, report.id, user.id);
+      return { note: `ส่งต่อ ${organization}${input.note?.trim() ? ` · ${input.note.trim()}` : ""}` };
+    });
+  } catch (e) {
+    return fail(errorMessage(e));
+  }
+  revalidatePath("/", "layout");
+  return { ok: true };
+}
+
+/* ------------------------------------------------------------------ */
+/* ธงเร่งด่วน (SECRETARY ตั้งภายหลัง / รับทราบ)                           */
+/* ------------------------------------------------------------------ */
+
+export async function setUrgent(reportId: number, urgent: boolean): Promise<ActionResult> {
+  const user = await requireRole("SECRETARY", "ADMIN");
+  try {
+    await prisma.$transaction(async (tx) => {
+      const report = await tx.riskReport.findUnique({ where: { id: reportId } });
+      if (!report) throw new WorkflowError("ไม่พบเรื่องนี้");
+      if (report.status === "CLOSED") throw new WorkflowError("เรื่องปิดแล้ว");
+      if (report.isUrgent === urgent) return;
+      await tx.riskReport.update({
+        where: { id: reportId },
+        // ผู้คัดกรองเป็นผู้ตั้งเอง ถือว่ารับทราบแล้ว
+        data: { isUrgent: urgent, urgentAckAt: urgent ? new Date() : null },
+      });
+      await tx.statusHistory.create({
+        data: { reportId, from: report.status, to: report.status, actorId: user.id, note: urgent ? "ตั้งเป็นเหตุเร่งด่วน" : "ยกเลิกเหตุเร่งด่วน" },
+      });
+    });
+  } catch (e) {
+    return fail(errorMessage(e));
+  }
+  revalidatePath("/", "layout");
+  return { ok: true };
+}
+
+export async function acknowledgeUrgent(reportId: number): Promise<ActionResult> {
+  const user = await requireRole("SECRETARY", "ADMIN");
+  const res = await prisma.riskReport.updateMany({
+    where: { id: reportId, isUrgent: true, urgentAckAt: null },
+    data: { urgentAckAt: new Date() },
+  });
+  if (res.count === 1) {
+    const r = await prisma.riskReport.findUnique({ where: { id: reportId }, select: { status: true } });
+    await prisma.statusHistory.create({
+      data: { reportId, from: r!.status, to: r!.status, actorId: user.id, note: "รับทราบเหตุเร่งด่วน" },
+    });
+  }
+  revalidatePath("/", "layout");
+  return { ok: true };
+}
+
+/* ------------------------------------------------------------------ */
+/* เปลี่ยนหน่วยงานรับผิดชอบ (SECRETARY) — กรณีมอบหมายผิดหน่วยงาน */
+/* ------------------------------------------------------------------ */
+
+export async function reassignDepartment(input: { reportId: number; departmentId: number; dueDate?: string; reason: string }): Promise<ActionResult> {
+  const user = await requireRole("SECRETARY", "ADMIN");
+  const departmentId = int(input.departmentId);
+  const reason = input.reason?.trim().slice(0, 1000);
+  const dueDate = input.dueDate ? date(input.dueDate) : null;
+  if (departmentId == null) return fail("กรุณาเลือกหน่วยงาน");
+  if (!reason) return fail("กรุณาระบุเหตุผล");
+
+  const dept = await prisma.department.findFirst({ where: { id: departmentId, active: true } });
+  if (!dept) return fail("ไม่พบหน่วยงานที่เลือก");
+
+  try {
+    await prisma.$transaction(async (tx) => {
+      const report = await tx.riskReport.findUnique({ where: { id: input.reportId } });
+      if (!report) throw new WorkflowError("ไม่พบเรื่องนี้");
+      // เปลี่ยนได้ระหว่างหน่วยงานดำเนินการ (ก่อนบันทึกผล)
+      const changed = await tx.riskReport.updateMany({
+        where: { id: report.id, status: "IN_PROGRESS" },
+        data: { departmentId, ...(dueDate ? { dueDate } : {}) },
+      });
+      if (changed.count !== 1) throw new WorkflowError("เปลี่ยนหน่วยงานได้เฉพาะเรื่องที่หน่วยงานกำลังดำเนินการ");
+      await tx.statusHistory.create({
+        data: { reportId: report.id, from: report.status, to: "IN_PROGRESS", actorId: user.id, note: `เปลี่ยนหน่วยงานเป็น ${dept.name}: ${reason}` },
+      });
+    });
+  } catch (e) {
+    return fail(errorMessage(e));
+  }
+  revalidatePath("/", "layout");
+  return { ok: true };
+}

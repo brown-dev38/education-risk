@@ -11,10 +11,10 @@ const notoSansThai = Noto_Sans_Thai({
 
 export const metadata: Metadata = {
   title: {
-    template: "%s | MEDUP Educational Risk",
-    default: "MEDUP Educational Risk",
+    template: "%s | Education Risk",
+    default: "Education Risk",
   },
-  description: "ระบบรายงานและจัดการความเสี่ยงด้านการศึกษา คณะแพทยศาสตร์ มหาวิทยาลัยพะเยา",
+  description: "ระบบความเสี่ยงด้านการศึกษา คณะแพทยศาสตร์ มหาวิทยาลัยพะเยา",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

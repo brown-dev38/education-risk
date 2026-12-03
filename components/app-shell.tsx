@@ -1,64 +1,107 @@
 "use client";
 
-import { Avatar, Badge, Button, Dropdown, Layout, Menu, Tooltip } from "antd";
+import { Avatar, Button, Dropdown, Layout, Menu, Tooltip } from "antd";
 import type { MenuProps } from "antd";
-import { Bell, ChevronDown, FilePlus2, LogOut, Menu as MenuIcon, Siren, UserRound } from "lucide-react";
+import { ChevronDown, FilePlus2, LogOut, Menu as MenuIcon, Siren } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
-import { matchNav, navGroups } from "@/lib/navigation";
+import { signOut } from "next-auth/react";
+import { useMemo, useState } from "react";
+import NotificationBell, { type BellItem } from "@/components/notification-bell";
+import { ROLE_META, SIDER_COOKIE } from "@/lib/constants";
+import { matchNav, navFor, type NavItem } from "@/lib/navigation";
+import type { Role } from "@/lib/workflow";
 
 const { Header, Sider, Content } = Layout;
 
-const SIDER_WIDTH = 256;
+const SIDER_WIDTH = 264;
 const SIDER_COLLAPSED_WIDTH = 76; // ย่อเหลือเฉพาะไอคอน ไม่ซ่อนทั้งหมด
-const STORAGE_KEY = "medup.sider.collapsed";
 
-const toMenuItem = (item: (typeof navGroups)[number]["items"][number]) => ({
+export type ShellUser = {
+  name: string;
+  email: string;
+  roles: Role[];
+  departmentName: string | null;
+};
+
+const toMenuItem = (item: NavItem) => ({
   key: item.href,
   icon: item.icon,
   label: <Link href={item.href}>{item.label}</Link>,
 });
 
-// ขยาย: แสดงชื่อกลุ่ม / ย่อ: เหลือไอคอนคั่นด้วยเส้น (ชื่อกลุ่มจะถูกตัดถ้าแสดงในความกว้าง 76px)
-const expandedItems: MenuProps["items"] = navGroups.map((group) => ({
-  type: "group",
-  key: group.title,
-  label: group.title,
-  children: group.items.map(toMenuItem),
-}));
+function initials(name: string) {
+  const parts = name.trim().split(/\s+/);
+  return (parts[0]?.[0] ?? "") + (parts[1]?.[0] ?? "");
+}
 
-const collapsedItems: MenuProps["items"] = navGroups.flatMap((group, i) => [
-  ...(i > 0 ? [{ type: "divider" as const, key: `d-${group.title}`, className: "mx-4! my-2!" }] : []),
-  ...group.items.map(toMenuItem),
-]);
-
-const userMenu: MenuProps["items"] = [
-  { key: "profile", icon: <UserRound size={16} />, label: "ข้อมูลส่วนตัว" },
-  { type: "divider" },
-  { key: "logout", icon: <LogOut size={16} />, label: "ออกจากระบบ", danger: true },
-];
-
-export default function AppShell({ children }: { children: React.ReactNode }) {
+export default function AppShell({
+  user,
+  unread,
+  notifications,
+  initialCollapsed,
+  children,
+}: {
+  user: ShellUser;
+  unread: number;
+  notifications: BellItem[];
+  initialCollapsed: boolean;
+  children: React.ReactNode;
+}) {
   const pathname = usePathname();
   const current = matchNav(pathname);
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(initialCollapsed);
 
-  // จำสถานะ sidebar ของผู้ใช้แต่ละคนไว้ในเบราว์เซอร์
-  useEffect(() => {
-    try {
-      if (localStorage.getItem(STORAGE_KEY) === "1") setCollapsed(true);
-    } catch {}
-  }, []);
+  const groups = useMemo(() => navFor(user.roles), [user.roles]);
 
+  // ขยาย: แสดงชื่อกลุ่ม / ย่อ: เหลือไอคอนคั่นด้วยเส้น
+  const menuItems: MenuProps["items"] = useMemo(
+    () =>
+      collapsed
+        ? groups.flatMap((group, i) => [
+            ...(i > 0 ? [{ type: "divider" as const, key: `d-${group.title}`, className: "mx-4! my-2! border-white/10!" }] : []),
+            ...group.items.map(toMenuItem),
+          ])
+        : groups.map((group) => ({
+            type: "group" as const,
+            key: group.title,
+            label: group.title,
+            children: group.items.map(toMenuItem),
+          })),
+    [collapsed, groups],
+  );
+
+  const primaryRole = (["ADMIN", "SECRETARY", "COMMITTEE", "USER"] as const).find((r) => user.roles.includes(r)) ?? "USER";
+
+  const userMenu: MenuProps["items"] = [
+    {
+      key: "info",
+      disabled: true,
+      label: (
+        <div className="py-1 leading-snug">
+          <div className="text-sm font-medium text-ink">{user.name}</div>
+          <div className="text-xs text-ink-muted">{user.email}</div>
+          {user.departmentName && <div className="text-xs text-ink-muted">{user.departmentName}</div>}
+          <div className="mt-1 text-xs text-ink-muted">{user.roles.map((r) => ROLE_META[r].label).join(", ")}</div>
+        </div>
+      ),
+    },
+    { type: "divider" },
+    {
+      key: "logout",
+      icon: <LogOut size={16} />,
+      label: "ออกจากระบบ",
+      danger: true,
+      onClick: () => signOut({ callbackUrl: "/login" }),
+    },
+  ];
+
+  // จำสถานะ sidebar ไว้ใน cookie ให้ server render ตรงตั้งแต่แรก (ไม่กระพริบ)
   const toggle = () => {
-    setCollapsed((prev) => {
-      try {
-        localStorage.setItem(STORAGE_KEY, prev ? "0" : "1");
-      } catch {}
-      return !prev;
-    });
+    const next = !collapsed;
+    setCollapsed(next);
+    document.cookie = `${SIDER_COOKIE}=${next ? "1" : "0"}; path=/; max-age=31536000; samesite=lax`;
   };
 
   return (
@@ -71,41 +114,43 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         trigger={null}
         breakpoint="lg"
         onBreakpoint={(broken) => broken && setCollapsed(true)}
-        className="sticky! top-0 h-dvh! overflow-y-auto border-r border-line"
-        style={{ background: "linear-gradient(180deg, #F4EFFC 0%, #F1F5F3 60%, #EAF6EF 100%)" }}
+        className="app-sider sticky! top-0 h-dvh! overflow-y-auto"
       >
         <div className="flex h-full flex-col">
           <Link
             href="/dashboard"
-            className={`flex h-16 shrink-0 items-center gap-3 border-b border-line ${collapsed ? "justify-center px-0" : "px-5"}`}
+            className={`flex shrink-0 items-center gap-3 border-b border-white/10 py-4 ${collapsed ? "justify-center px-0" : "px-4"}`}
           >
-            <Image src="/logo.png" alt="โลโก้คณะแพทยศาสตร์ มหาวิทยาลัยพะเยา" width={40} height={40} priority />
+            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-white shadow-sm">
+              <Image src="/logo.png" alt="โลโก้คณะแพทยศาสตร์ มหาวิทยาลัยพะเยา" width={38} height={38} priority />
+            </span>
             {!collapsed && (
-              <div className="min-w-0 leading-tight">
-                <div className="text-[15px] font-bold tracking-wide text-purple-deep">MEDUP Risk</div>
-                <div className="truncate text-xs text-ink-muted">ความเสี่ยงด้านการศึกษา</div>
+              <div className="min-w-0 leading-snug">
+                <div className="text-[15px] font-semibold text-white">คณะแพทยศาสตร์</div>
+                <div className="text-[13px] text-sidebar-fg">มหาวิทยาลัยพะเยา</div>
               </div>
             )}
           </Link>
 
           <Menu
+            theme="dark"
             mode="inline"
-            items={collapsed ? collapsedItems : expandedItems}
+            items={menuItems}
             selectedKeys={current ? [current.href] : []}
-            className="mt-2 flex-1 border-none! bg-transparent!"
+            className="mt-2 flex-1 border-none!"
           />
 
           {/* หมายเหตุจาก flowchart: เหตุเร่งด่วน */}
           <div className="p-3">
             {collapsed ? (
               <Tooltip placement="right" title="เหตุเร่งด่วน: ช่วยเหลือและแจ้งผู้รับผิดชอบทันที">
-                <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl bg-white/70 text-[#B4232C]">
+                <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl bg-white/8 text-badge">
                   <Siren size={18} />
                 </div>
               </Tooltip>
             ) : (
-              <div className="rounded-xl border border-[#F3C9CC] bg-white/70 p-3 text-xs leading-relaxed text-ink-muted">
-                <div className="mb-1 flex items-center gap-1.5 font-semibold text-[#B4232C]">
+              <div className="rounded-xl border border-white/10 bg-white/5 p-3 text-xs leading-relaxed text-sidebar-fg">
+                <div className="mb-1 flex items-center gap-1.5 font-semibold text-badge">
                   <Siren size={14} /> เหตุเร่งด่วน
                 </div>
                 ช่วยเหลือและแจ้งผู้รับผิดชอบทันที แล้วจึงรายงานในระบบ
@@ -124,9 +169,10 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             onClick={toggle}
             className="text-ink-muted!"
           />
-          <h1 className="m-0 min-w-0 flex-1 truncate text-lg font-semibold text-ink">
-            {current?.label ?? "MEDUP Educational Risk"}
-          </h1>
+          <div className="min-w-0 flex-1 leading-tight">
+            <div className="truncate text-lg font-bold text-green-dark">Education Risk</div>
+            <div className="truncate text-xs text-ink-muted">ระบบความเสี่ยงด้านการศึกษา</div>
+          </div>
 
           <Link href="/reports/new" className="hidden sm:block">
             <Button type="primary" icon={<FilePlus2 size={16} />}>
@@ -134,23 +180,24 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             </Button>
           </Link>
 
-          <Badge count={3} size="small" offset={[-4, 4]}>
-            <Button type="text" aria-label="การแจ้งเตือน" icon={<Bell size={20} />} className="text-ink-muted!" />
-          </Badge>
+          <NotificationBell unread={unread} items={notifications} />
 
           <Dropdown menu={{ items: userMenu }} trigger={["click"]} placement="bottomRight">
-            <button className="flex cursor-pointer items-center gap-2 rounded-full py-1 pr-2 pl-1 hover:bg-purple-mist">
-              <Avatar className="bg-green-soft! text-green-deep!">ลข</Avatar>
+            <button className="flex cursor-pointer items-center gap-2 rounded-full py-1 pr-2 pl-1 hover:bg-mint">
+              <Avatar className="bg-mint! text-green-dark!">{initials(user.name)}</Avatar>
               <span className="hidden text-left leading-tight md:block">
-                <span className="block text-sm font-medium text-ink">เลขานุการ ตัวอย่าง</span>
-                <span className="block text-xs text-ink-muted">เลขานุการ</span>
+                <span className="block text-sm font-medium text-ink">{user.name}</span>
+                <span className="block text-xs text-ink-muted">{ROLE_META[primaryRole].label}</span>
               </span>
               <ChevronDown size={14} className="hidden text-ink-muted md:block" />
             </button>
           </Dropdown>
         </Header>
 
-        <Content className="p-4 md:p-6">{children}</Content>
+        <Content className="p-4 md:p-6">
+          {current && <span className="sr-only">{current.label}</span>}
+          {children}
+        </Content>
       </Layout>
     </Layout>
   );

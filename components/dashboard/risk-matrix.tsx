@@ -7,7 +7,16 @@ const LEVELS: RiskLevel[] = ["LOW", "MEDIUM", "HIGH", "EXTREME"];
 const AXIS = [1, 2, 3, 4, 5];
 
 /** Heatmap 5×5: แกนตั้ง = ผลกระทบ (5 อยู่บน), แกนนอน = โอกาสเกิด */
-export default function RiskMatrix({ counts }: { counts: [number, number, number][] }) {
+export default function RiskMatrix({
+  counts,
+  unit = "เรื่อง",
+  highlight,
+}: {
+  counts: [number, number, number][];
+  unit?: string;
+  /** [likelihood, impact] ที่จะเน้น */
+  highlight?: [number, number];
+}) {
   const lookup = new Map(counts.map(([l, i, n]) => [`${l}-${i}`, n]));
 
   return (
@@ -19,7 +28,7 @@ export default function RiskMatrix({ counts }: { counts: [number, number, number
         <div className="flex-1">
           <div className="grid grid-cols-[20px_repeat(5,1fr)] gap-0.5">
             {[...AXIS].reverse().map((impact) => (
-              <Row key={impact} impact={impact} lookup={lookup} />
+              <Row key={impact} impact={impact} lookup={lookup} unit={unit} highlight={highlight} />
             ))}
             <div />
             {AXIS.map((l) => (
@@ -44,7 +53,17 @@ export default function RiskMatrix({ counts }: { counts: [number, number, number
   );
 }
 
-function Row({ impact, lookup }: { impact: number; lookup: Map<string, number> }) {
+function Row({
+  impact,
+  lookup,
+  unit,
+  highlight,
+}: {
+  impact: number;
+  lookup: Map<string, number>;
+  unit: string;
+  highlight?: [number, number];
+}) {
   return (
     <>
       <div className="flex items-center justify-center text-xs text-ink-muted">{impact}</div>
@@ -56,11 +75,13 @@ function Row({ impact, lookup }: { impact: number; lookup: Map<string, number> }
         return (
           <Tooltip
             key={likelihood}
-            title={`โอกาสเกิด ${likelihood} × ผลกระทบ ${impact} = ${score} (${meta.label}) · ${n} เรื่อง`}
+            title={`โอกาสเกิด ${likelihood} × ผลกระทบ ${impact} = ${score} (${meta.label}) · ${n} ${unit}`}
           >
             <div
-              className="flex aspect-[4/3] cursor-default items-center justify-center rounded-md text-sm font-semibold transition-shadow hover:ring-2 hover:ring-purple"
-              style={{ background: meta.bg, color: meta.fg, opacity: n ? 1 : 0.55 }}
+              className={`flex aspect-[4/3] cursor-default items-center justify-center rounded-md text-sm font-semibold transition-shadow hover:ring-2 hover:ring-primary ${
+                highlight?.[0] === likelihood && highlight?.[1] === impact ? "ring-3 ring-green-dark" : ""
+              }`}
+              style={{ background: meta.bg, color: meta.fg, opacity: n || highlight ? 1 : 0.55 }}
             >
               {n || ""}
             </div>

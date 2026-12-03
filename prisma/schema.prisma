@@ -1,0 +1,326 @@
+// โมเดลข้อมูลตาม docs/DESIGN.md ข้อ 6
+
+generator client {
+  provider = "prisma-client"
+  output   = "../lib/generated/prisma"
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+enum Role {
+  USER
+  SECRETARY
+  COMMITTEE
+  ADMIN
+}
+
+enum ReportStatus {
+  SUBMITTED
+  IN_PROGRESS
+  COMMITTEE_REVIEW
+  EXTERNAL_REFERRAL
+  CLOSED
+}
+
+enum RiskLevel {
+  LOW
+  MEDIUM
+  HIGH
+  EXTREME
+}
+
+enum ActionOutcome {
+  RESOLVED
+  UNRESOLVED
+}
+
+enum AssessmentStage {
+  INITIAL
+  RESIDUAL
+}
+
+enum RegisterStatus {
+  ACTIVE
+  MONITORING
+  RETIRED
+}
+
+model User {
+  id           Int         @id @default(autoincrement())
+  email        String      @unique
+  passwordHash String
+  name         String
+  departmentId Int?
+  department   Department? @relation(fields: [departmentId], references: [id])
+  active       Boolean     @default(true)
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  roles             UserRole[]
+  reports           RiskReport[]        @relation("Reporter")
+  actionReports     ActionReport[]
+  assessments       RiskAssessment[]    @relation("Assessor")
+  confirmations     RiskAssessment[]    @relation("Confirmer")
+  recordedDecisions CommitteeDecision[]
+  meetingsCreated   CommitteeMeeting[]
+  attachments       Attachment[]
+  statusChanges     StatusHistory[]
+  comments          Comment[]
+  notifications     Notification[]
+}
+
+model UserRole {
+  userId Int
+  role   Role
+  user   User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, role])
+}
+
+model Department {
+  id     Int     @id @default(autoincrement())
+  code   String  @unique
+  name   String
+  active Boolean @default(true)
+
+  users      User[]
+  reports    RiskReport[]
+  ownedRisks RiskRegister[]
+}
+
+model RiskCategory {
+  id     Int     @id @default(autoincrement())
+  name   String
+  active Boolean @default(true)
+
+  reports RiskReport[]
+  risks   RiskRegister[]
+}
+
+/// ทะเบียนความเสี่ยง: 1 รายการ = 1 ความเสี่ยงที่ระบุแล้ว หลายเหตุการณ์ผูกเข้าได้
+model RiskRegister {
+  id                Int            @id @default(autoincrement())
+  code              String         @unique // RR-2569-001
+  title             String
+  description       String         @db.Text
+  categoryId        Int
+  category          RiskCategory   @relation(fields: [categoryId], references: [id])
+  ownerDepartmentId Int
+  ownerDepartment   Department     @relation(fields: [ownerDepartmentId], references: [id])
+  currentLikelihood Int
+  currentImpact     Int
+  currentScore      Int
+  currentLevel      RiskLevel
+  controls          String?        @db.Text
+  status            RegisterStatus @default(ACTIVE)
+  reviewedAt        DateTime?
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+
+  reports RiskReport[]
+
+  @@index([currentLevel])
+}
+
+model RiskReport {
+  id             Int           @id @default(autoincrement())
+  code           String        @unique // ER-2569-0001
+  title          String
+  description    String        @db.Text
+  categoryId     Int
+  category       RiskCategory  @relation(fields: [categoryId], references: [id])
+  occurredAt     DateTime
+  location       String?
+  isUrgent       Boolean       @default(false)
+  urgentAckAt    DateTime? // เวลาที่ผู้รับผิดชอบรับทราบเหตุเร่งด่วน
+  isAnonymous    Boolean       @default(false)
+  status         ReportStatus  @default(SUBMITTED)
+  reporterId     Int
+  reporter       User          @relation("Reporter", fields: [reporterId], references: [id])
+  riskId         Int?
+  risk           RiskRegister? @relation(fields: [riskId], references: [id])
+  committeeWatch Boolean       @default(false)
+  departmentId   Int?
+  department     Department?   @relation(fields: [departmentId], references: [id])
+  dueDate        DateTime?
+  screeningNote  String?       @db.Text
+  closingSummary String?       @db.Text
+  closedAt       DateTime?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  actions       ActionReport[]
+  assessments   RiskAssessment[]
+  decisions     CommitteeDecision[]
+  agendaItems   AgendaItem[]
+  referral      ExternalReferral?
+  attachments   Attachment[]
+  history       StatusHistory[]
+  comments      Comment[]
+  notifications Notification[]
+
+  @@index([status])
+  @@index([departmentId, status])
+  @@index([riskId, occurredAt])
+  @@index([reporterId])
+}
+
+/// ผลการแก้ไข (รอบแรก) หรือผลดำเนินมาตรการ (รอบถัดไป)
+model ActionReport {
+  id          Int           @id @default(autoincrement())
+  reportId    Int
+  report      RiskReport    @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  round       Int
+  rootCause   String?       @db.Text
+  actionTaken String        @db.Text
+  outcome     ActionOutcome
+  createdById Int
+  createdBy   User          @relation(fields: [createdById], references: [id])
+  createdAt   DateTime      @default(now())
+
+  @@index([reportId])
+}
+
+model RiskAssessment {
+  id              Int             @id @default(autoincrement())
+  reportId        Int
+  report          RiskReport      @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  round           Int
+  stage           AssessmentStage
+  likelihood      Int
+  impact          Int
+  score           Int
+  level           RiskLevel
+  recurrenceCount Int
+  triggers        Json // เกณฑ์ข้อ 5.5 ที่เข้า เช่น ["SCORE","RECURRENCE"]
+  needsCommittee  Boolean
+  systemSuggested Boolean
+  decisionReason  String?         @db.Text
+  assessedById    Int
+  assessedBy      User            @relation("Assessor", fields: [assessedById], references: [id])
+  confirmedById   Int?
+  confirmedBy     User?           @relation("Confirmer", fields: [confirmedById], references: [id])
+  createdAt       DateTime        @default(now())
+
+  @@index([reportId])
+}
+
+/// การประชุมกรรมการ (เลขานุการสร้างและจัดวาระ)
+model CommitteeMeeting {
+  id              Int      @id @default(autoincrement())
+  meetingNo       String // ครั้งที่ 3/2569
+  meetingDate     DateTime
+  minutesKey      String?
+  minutesFileName String?
+  minutesMimeType String?
+  minutesSize     Int?
+  createdById     Int
+  createdBy       User     @relation(fields: [createdById], references: [id])
+  createdAt       DateTime @default(now())
+
+  agenda    AgendaItem[]
+  decisions CommitteeDecision[]
+}
+
+model AgendaItem {
+  id        Int              @id @default(autoincrement())
+  meetingId Int
+  meeting   CommitteeMeeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  reportId  Int
+  report    RiskReport       @relation(fields: [reportId], references: [id])
+  order     Int
+
+  @@unique([meetingId, reportId])
+}
+
+/// มติ (เลขานุการบันทึกหลังประชุม)
+model CommitteeDecision {
+  id           Int              @id @default(autoincrement())
+  reportId     Int
+  report       RiskReport       @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  meetingId    Int
+  meeting      CommitteeMeeting @relation(fields: [meetingId], references: [id])
+  summary      String           @db.Text
+  recordedById Int
+  recordedBy   User             @relation(fields: [recordedById], references: [id])
+  decidedAt    DateTime
+
+  @@index([reportId])
+}
+
+model ExternalReferral {
+  id           Int        @id @default(autoincrement())
+  reportId     Int        @unique
+  report       RiskReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  organization String
+  letterNo     String?
+  sentAt       DateTime
+  respondedAt  DateTime?
+  outcome      String?    @db.Text
+}
+
+model Attachment {
+  id           Int          @id @default(autoincrement())
+  reportId     Int
+  report       RiskReport   @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  stage        ReportStatus // แนบในขั้นไหน
+  fileName     String
+  storageKey   String
+  mimeType     String
+  size         Int
+  uploadedById Int
+  uploadedBy   User         @relation(fields: [uploadedById], references: [id])
+  createdAt    DateTime     @default(now())
+
+  @@index([reportId])
+}
+
+/// audit trail ห้ามแก้/ลบ
+model StatusHistory {
+  id        Int           @id @default(autoincrement())
+  reportId  Int
+  report    RiskReport    @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  from      ReportStatus?
+  to        ReportStatus
+  actorId   Int
+  actor     User          @relation(fields: [actorId], references: [id])
+  note      String?       @db.Text
+  createdAt DateTime      @default(now())
+
+  @@index([reportId])
+}
+
+model Comment {
+  id        Int        @id @default(autoincrement())
+  reportId  Int
+  report    RiskReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  authorId  Int
+  author    User       @relation(fields: [authorId], references: [id])
+  body      String     @db.Text
+  internal  Boolean    @default(true)
+  createdAt DateTime   @default(now())
+
+  @@index([reportId])
+}
+
+model Notification {
+  id        Int         @id @default(autoincrement())
+  userId    Int
+  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  reportId  Int?
+  report    RiskReport? @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  message   String
+  readAt    DateTime?
+  emailedAt DateTime? // ส่งอีเมลแล้ว (null = ยังไม่ส่ง)
+  createdAt DateTime    @default(now())
+
+  @@index([userId, readAt])
+}
+
+/// ค่าเกณฑ์ที่ ADMIN ปรับได้: risk.committeeScore, recurrence.windowDays, recurrence.threshold
+model Setting {
+  key   String @id
+  value String
+}

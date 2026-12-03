@@ -1,67 +1,99 @@
 import type { ThemeConfig } from "antd";
 
 /**
- * โทนสีหลักของระบบ: ม่วง + เขียว พาสเทล (อิงจากโลโก้คณะ)
- * ใช้ค่าเดียวกันนี้ทั้งใน antd theme และ CSS variables ใน globals.css
+ * โทนสีของโปรเจกต์ (เขียว) — ใช้ค่าเดียวกันนี้ทั้งใน antd theme และ CSS variables ใน globals.css
  */
 export const palette = {
-  purple: "#7E57C2", // primary (ปุ่ม, ลิงก์, เมนูที่เลือก)
-  purpleDeep: "#5B3A99", // ตัวอักษรบนพื้นม่วงอ่อน
-  purpleSoft: "#E9E0F8", // พื้นม่วงพาสเทล
-  purpleMist: "#F4EFFC", // พื้นม่วงจางมาก
-  green: "#3F9B6E", // success / accent
-  greenDeep: "#1F6B45",
-  greenSoft: "#DDF1E5", // พื้นเขียวพาสเทล
-  greenMist: "#EEF7F1",
-  ink: "#2E2A3A", // ตัวอักษรหลัก
-  inkMuted: "#6E6880", // ตัวอักษรรอง
-  line: "#E7E2F0", // เส้นขอบ
-  page: "#F7F5FB", // พื้นหลังหน้า
+  primary: "#32745b", // ปุ่มหลัก, focus ของ input, colorPrimary
+  primaryHover: "#245e47",
+  greenDark: "#204d3c", // หัวข้อ, ชื่อบน top bar, ไอคอนหลัก
+  activeMenu: "#2f6a52", // พื้นเมนู sidebar ที่เลือก
+  mint: "#edf5ef", // พื้นอ่อน, สถานะที่เลือก
+  ink: "#243e34", // ตัวอักษรหลัก
+  inkMuted: "#6e7d73", // ตัวอักษรรอง
+  line: "#e1e8dc", // เส้นขอบการ์ด/input
+  page: "#f3f6f1", // พื้นหลังหน้า
+  card: "#ffffff",
+
+  sidebarBg: "#17392d",
+  sidebarFg: "#c9ddd1",
+  sidebarMuted: "#7fa592",
+  sidebarHover: "#ffffff12",
+  focusRing: "#f2c46d",
+  badge: "#e07a4f",
+
+  danger: "#b14a33",
+  dangerHover: "#923a26",
+  error: "#b8432a",
+  errorText: "#a3391f",
+  alertBorder: "#ecc5b9",
+  alertBg: "#fffaf8",
 } as const;
+
+/** สี badge สถานะ: พื้นอ่อน + ตัวอักษรเข้ม */
+export const BADGE_TONES = {
+  warning: { bg: "#fdf0dc", fg: "#8a5a12" },
+  info: { bg: "#e6effa", fg: "#2d5a8a" },
+  success: { bg: "#e3f2e6", fg: "#2c6b3c" },
+  error: { bg: "#fbe6e1", fg: "#9c3820" },
+  neutral: { bg: "#eef2eb", fg: "#4f6248" },
+} as const;
+
+export type BadgeTone = keyof typeof BADGE_TONES;
 
 export const antdTheme: ThemeConfig = {
   token: {
-    colorPrimary: palette.purple,
-    colorInfo: palette.purple,
-    colorSuccess: palette.green,
-    colorLink: palette.purpleDeep,
+    colorPrimary: palette.primary,
+    colorPrimaryHover: palette.primaryHover,
+    colorInfo: palette.primary,
+    colorSuccess: "#2c6b3c",
+    colorError: palette.error,
+    colorLink: palette.primary,
+    colorLinkHover: palette.primaryHover,
     colorText: palette.ink,
+    colorTextHeading: palette.greenDark,
     colorTextSecondary: palette.inkMuted,
+    colorBorder: "#dde4d8",
     colorBorderSecondary: palette.line,
     colorBgLayout: palette.page,
+    controlItemBgActive: palette.mint,
     borderRadius: 10,
     fontFamily: "var(--font-thai), system-ui, sans-serif",
     fontSize: 15,
   },
   components: {
     Layout: {
-      headerBg: "#FFFFFF",
+      headerBg: palette.card,
       headerHeight: 64,
       headerPadding: "0 20px",
-      siderBg: "transparent",
+      siderBg: palette.sidebarBg,
       bodyBg: palette.page,
     },
     Menu: {
-      itemBg: "transparent",
-      subMenuItemBg: "transparent",
-      itemColor: "#4A4458",
-      itemHoverBg: "#EFE8FA",
-      itemHoverColor: palette.purpleDeep,
-      itemSelectedBg: palette.purpleSoft,
-      itemSelectedColor: palette.purpleDeep,
-      groupTitleColor: "#9A93A8",
+      darkItemBg: palette.sidebarBg,
+      darkSubMenuItemBg: palette.sidebarBg,
+      darkItemColor: palette.sidebarFg,
+      darkItemHoverBg: palette.sidebarHover,
+      darkItemHoverColor: "#ffffff",
+      darkItemSelectedBg: palette.activeMenu,
+      darkItemSelectedColor: "#ffffff",
+      darkGroupTitleColor: palette.sidebarMuted,
       itemBorderRadius: 10,
       itemMarginInline: 10,
       iconSize: 18,
       collapsedIconSize: 18,
       activeBarBorderWidth: 0,
     },
+    Button: {
+      dangerColor: "#ffffff",
+      colorErrorHover: palette.dangerHover,
+    },
     Card: {
       headerFontSize: 16,
     },
     Table: {
-      headerBg: palette.purpleMist,
-      headerColor: palette.purpleDeep,
+      headerBg: palette.mint,
+      headerColor: palette.greenDark,
     },
   },
 };

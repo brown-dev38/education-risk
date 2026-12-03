@@ -1,17 +1,45 @@
 import { Suspense } from "react";
 import Image from "next/image";
+import { cookies } from "next/headers";
 import AppShell from "@/components/app-shell";
+import { SIDER_COOKIE } from "@/lib/constants";
+import { getCurrentUser } from "@/lib/auth";
+import { prisma } from "@/lib/prisma";
 
 /**
- * antd (และ rc-component) อ่านค่า Date.now()/Math.random() ระหว่าง render
- * ซึ่ง cacheComponents ไม่อนุญาตใน static shell จึงให้ส่วนนี้ render ตอน request ผ่าน Suspense
- * (หน้าในกลุ่มนี้ต้องอ่าน session ผู้ใช้อยู่แล้ว จึงเป็น dynamic อยู่ดี)
+ * antd อ่าน Date.now()/Math.random() ระหว่าง render และ shell ต้องอ่าน session
+ * จึงให้ทั้งส่วนนี้ render ตอน request ผ่าน Suspense (cacheComponents)
  */
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   return (
     <Suspense fallback={<ShellFallback />}>
-      <AppShell>{children}</AppShell>
+      <ShellWithUser>{children}</ShellWithUser>
     </Suspense>
+  );
+}
+
+async function ShellWithUser({ children }: { children: React.ReactNode }) {
+  const user = await getCurrentUser();
+  const [unread, latest, cookieStore] = await Promise.all([
+    prisma.notification.count({ where: { userId: user.id, readAt: null } }),
+    prisma.notification.findMany({ where: { userId: user.id }, orderBy: { createdAt: "desc" }, take: 8 }),
+    cookies(),
+  ]);
+  return (
+    <AppShell
+      user={{ name: user.name, email: user.email, roles: user.roles, departmentName: user.departmentName }}
+      unread={unread}
+      notifications={latest.map((n) => ({
+        id: n.id,
+        message: n.message,
+        reportId: n.reportId,
+        createdAt: n.createdAt.toISOString(),
+        read: n.readAt != null,
+      }))}
+      initialCollapsed={cookieStore.get(SIDER_COOKIE)?.value === "1"}
+    >
+      {children}
+    </AppShell>
   );
 }
 
@@ -19,7 +47,9 @@ function ShellFallback() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-page">
       <div className="flex flex-col items-center gap-3 text-ink-muted">
-        <Image src="/logo.png" alt="" width={64} height={64} priority className="animate-pulse" />
+        <span className="flex h-20 w-20 animate-pulse items-center justify-center rounded-full bg-white shadow-sm">
+          <Image src="/logo.png" alt="" width={60} height={60} priority />
+        </span>
         <span className="text-sm">กำลังโหลด…</span>
       </div>
     </div>

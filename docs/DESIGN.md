@@ -9,11 +9,12 @@
 ## 1. ขอบเขตและเป้าหมาย
 
 - ให้ผู้พบเหตุรายงานความเสี่ยงด้านการศึกษาผ่านเว็บได้ง่าย พร้อมแนบหลักฐาน
-- ให้เลขานุการคัดกรอง มอบหมายหน่วยงาน ติดตาม และปิดเรื่อง
-- ให้หน่วยงานรายงานผลการแก้ไข และประเมิน Risk Matrix หลังแก้ไข
-- ส่งเรื่องที่ยังรุนแรง / เกิดบ่อย / ยุติไม่ได้ เข้าคณะกรรมการ เพื่อกำหนดมาตรการ แล้ววนกลับไปประเมินซ้ำจนกว่าจะผ่าน
+- ให้เลขานุการคัดกรอง ส่งเรื่องให้หน่วยงานที่เกี่ยวข้อง และ**บันทึกผลการแก้ไขแทนหน่วยงาน** (หน่วยงานแก้ไขนอกระบบ)
+- ประเมิน Risk Matrix หลังแก้ไข แล้วปิดเรื่อง หรือส่งเรื่องที่ยังรุนแรง / เกิดบ่อย / ยุติไม่ได้ เข้าคณะกรรมการ
+- หลังประชุมกรรมการ เลขานุการ import รายงานการประชุม บันทึกมติ แล้วปิดเรื่อง (ติดตามมาตรการต่อในทะเบียนความเสี่ยง)
+- รักษา **ทะเบียนความเสี่ยงกลาง (Risk Register)** ผูกทุกเหตุการณ์เข้ากับรายการในทะเบียน เพื่อนับการเกิดซ้ำและติดตามระดับความเสี่ยงต่อเนื่อง ตามเกณฑ์ Risk Matrix 5×5
 - รองรับกรณี **ส่งต่อภายนอก** และ **เหตุเร่งด่วน** ตามหมายเหตุท้าย flowchart
-- เก็บประวัติทุกการเปลี่ยนสถานะ (audit trail) และมี dashboard สรุปภาพรวม
+- เก็บประวัติทุกการเปลี่ยนสถานะ (audit trail), dashboard ภาพรวม และ export รายงานเป็น Excel / PDF
 
 ## 2. เทคโนโลยี (ตามที่ติดตั้งไว้ใน `package.json`)
 
@@ -24,305 +25,201 @@
 | ฐานข้อมูล | MariaDB ผ่าน Prisma 7 + `@prisma/adapter-mariadb` |
 | Authentication | `next-auth` v4 (Credentials provider) + `bcrypt` |
 | ป้องกัน route | `proxy.ts` (Next 16 เปลี่ยนชื่อจาก `middleware.ts` เป็น `proxy.ts` แล้ว) |
+| Export | Excel ด้วย `exceljs`, PDF จากหน้าพิมพ์ของเบราว์เซอร์ (ฟอนต์ไทยของเว็บ) |
 
 ## 3. บทบาทผู้ใช้ (Roles)
 
-| Role | หน้าที่ตาม flowchart | สิทธิ์หลัก |
-|---|---|---|
-| `REPORTER` | ผู้พบเหตุ (อาจารย์ นักศึกษา บุคลากร) | สร้างรายงาน, ดูเรื่องของตนเอง, รับแจ้งผล |
-| `SECRETARY` | เลขานุการ | คัดกรอง, มอบหมาย, ส่งต่อภายนอก, ตรวจผลและหลักฐาน, ปิดเรื่อง, ดูทุกเรื่อง |
-| `DEPT_STAFF` | หน่วยงานผู้รับผิดชอบ | รับเรื่อง, รายงานผลแก้ไข, ประเมิน Risk Matrix, ดำเนินมาตรการ (เฉพาะเรื่องของหน่วยงานตน) |
-| `COMMITTEE` | คณะกรรมการ | พิจารณาและกำหนดมาตรการ |
-| `ADMIN` | ผู้ดูแลระบบ | จัดการผู้ใช้ หน่วยงาน ค่าตั้งต้น |
+ผู้ใช้หนึ่งคนมี 1 role และทุก role รายงานเหตุการณ์ได้ หน่วยงาน (`departmentId`) เป็นข้อมูลประกอบของผู้ใช้และของเรื่อง ไม่ใช่สิทธิ์
 
-ผู้ใช้หนึ่งคนมีได้หลาย role (เช่น หัวหน้าหน่วยงานที่เป็นกรรมการด้วย) และทุก role สร้างรายงานได้
+| Role | สิทธิ์ |
+|---|---|
+| `ADMIN` | เห็นทุกอย่างในระบบ, **คัดกรอง** (มอบหมายหน่วยงาน / ส่งต่อภายนอก), **ปิดเรื่องได้เหมือนเลขานุการ** (บันทึกผล, จัดการประชุม + import รายงานการประชุม, บันทึกมติ, ปิดเรื่องส่งต่อภายนอก), **แก้ไขทะเบียนความเสี่ยง**, **จัดการผู้ใช้งาน** (เพิ่ม / แก้ไข / ปิดใช้งาน / ลบ — ลบได้เฉพาะบัญชีที่ยังไม่มีประวัติในระบบ) |
+| `USER` | **ดูภาพรวม** (ตัวเลขรวมทั้งระบบ ไม่เห็นรายละเอียดเรื่องของคนอื่น), **รายงาน**, ติดตามเรื่องของตน (เห็นสถานะ รายละเอียดที่ตนเขียน และข้อความตอนปิดเรื่อง ไม่เห็นผลประเมิน การแก้ไข หรือมติภายใน) |
+| `SECRETARY` | รายงาน, **คัดกรอง**, บันทึกผลการแก้ไขแทนหน่วยงาน + ประเมินหลังแก้ไข, **ปิดเรื่อง** (หลังหน่วยงานแก้ไขเสร็จ / หลังเข้าคณะกรรมการ / หลังส่งต่อภายนอก), จัดการประชุม + **import รายงานการประชุม**, ดูแลทะเบียน, **export** |
+| `COMMITTEE` | ดูภาพรวม, ดูเรื่องทั้งหมด / ทะเบียน / วาระแบบอ่านอย่างเดียว, **export** |
+
+**คณะกรรมการในระบบ:** การพิจารณาจริงเกิดใน **ที่ประชุม** เลขานุการนำเรื่องเข้าวาระ import รายงานการประชุม แล้วบันทึกมติและปิดเรื่อง
 
 ## 4. Workflow และสถานะ (State Machine)
 
-ขั้นตอนใน flowchart ถูกแปลงเป็นสถานะของเรื่อง (`ReportStatus`) ดังนี้
+ขั้นตอนใน flowchart ถูกแปลงเป็นสถานะของเรื่อง (`ReportStatus`) 5 สถานะ
 
 ```mermaid
 stateDiagram-v2
     [*] --> SUBMITTED: ผู้พบเหตุรายงานผ่านระบบ
-    SUBMITTED --> ASSIGNED: เลขานุการคัดกรองและมอบหมายหน่วยงาน
+    SUBMITTED --> IN_PROGRESS: เลขานุการ/ADMIN คัดกรอง ผูกทะเบียน ประเมินเบื้องต้น ส่งให้หน่วยงาน
     SUBMITTED --> EXTERNAL_REFERRAL: ส่งต่อภายนอก
-    ASSIGNED --> IN_PROGRESS: หน่วยงานรับเรื่อง
-    IN_PROGRESS --> PENDING_ASSESSMENT: รายงานผลการแก้ไข
-    PENDING_ASSESSMENT --> ASSESSED: ประเมิน Risk Matrix หลังแก้ไข
-    ASSESSED --> SECRETARY_REVIEW: ไม่ใช่ (ไม่รุนแรง/ไม่บ่อย/ยุติได้)
-    ASSESSED --> COMMITTEE_REVIEW: ใช่ (ยังรุนแรง/เกิดบ่อย/ยุติไม่ได้)
-    COMMITTEE_REVIEW --> MEASURE_IN_PROGRESS: กำหนดมาตรการ
-    MEASURE_IN_PROGRESS --> PENDING_ASSESSMENT: ดำเนินมาตรการ + ติดตามผล → ประเมินซ้ำ
-    SECRETARY_REVIEW --> CLOSED: ตรวจผลและหลักฐาน แจ้งผู้รายงาน
-    SECRETARY_REVIEW --> IN_PROGRESS: หลักฐานไม่ครบ ส่งกลับ
-    EXTERNAL_REFERRAL --> CLOSED: ติดตามการตอบรับและผลแก้ไขครบ
+    IN_PROGRESS --> CLOSED: เลขานุการ/ADMIN บันทึกผลแก้ไข + ประเมิน → ไม่เข้าเกณฑ์
+    IN_PROGRESS --> COMMITTEE_REVIEW: เลขานุการ/ADMIN บันทึกผลแก้ไข + ประเมิน → เข้าเกณฑ์ (คะแนน ≥ 10 หรือซ้ำบ่อย หรือยุติไม่ได้)
+    COMMITTEE_REVIEW --> CLOSED: import รายงานการประชุม + บันทึกมติ
+    EXTERNAL_REFERRAL --> CLOSED: ได้รับผลตอบกลับครบ
     CLOSED --> [*]
 ```
 
-### ตารางการเปลี่ยนสถานะ (ใช้เป็น guard ในโค้ด)
+### ตารางการเปลี่ยนสถานะ (ใช้เป็น guard ใน `lib/workflow.ts`)
 
 | จาก | ไป | ผู้กระทำ | ข้อมูลที่ต้องกรอก |
 |---|---|---|---|
 | — | `SUBMITTED` | ทุก role | รายละเอียดเหตุการณ์, หมวดหมู่, วันที่เกิด, สถานที่/รายวิชา, ไฟล์แนบ, ธงเร่งด่วน |
-| `SUBMITTED` | `ASSIGNED` | SECRETARY | หน่วยงานรับผิดชอบ (ตนเอง/ที่เกี่ยวข้อง), กำหนดเสร็จ, หมายเหตุคัดกรอง |
-| `SUBMITTED` | `EXTERNAL_REFERRAL` | SECRETARY | หน่วยงานภายนอก, เลขหนังสือ, วันที่ส่ง |
-| `ASSIGNED` | `IN_PROGRESS` | DEPT_STAFF | (กดรับเรื่อง) |
-| `IN_PROGRESS` | `PENDING_ASSESSMENT` | DEPT_STAFF | สาเหตุ, การแก้ไขที่ทำ, หลักฐาน, ผลลัพธ์ `outcome` (`RESOLVED` / `UNRESOLVED`) |
-| `PENDING_ASSESSMENT` | `ASSESSED` | DEPT_STAFF | โอกาสเกิด (1–5), ผลกระทบ (1–5), ความถี่ที่ผ่านมา |
-| `ASSESSED` | `SECRETARY_REVIEW` / `COMMITTEE_REVIEW` | ระบบเสนอ, SECRETARY ยืนยัน | เหตุผลการตัดสิน (ดูข้อ 5) |
-| `COMMITTEE_REVIEW` | `MEASURE_IN_PROGRESS` | COMMITTEE | มาตรการ (หลายข้อได้), ผู้รับผิดชอบ, กำหนดเสร็จ, ครั้งที่ประชุม |
-| `MEASURE_IN_PROGRESS` | `PENDING_ASSESSMENT` | DEPT_STAFF | ผลการดำเนินมาตรการแต่ละข้อ + หลักฐาน |
-| `SECRETARY_REVIEW` | `CLOSED` | SECRETARY | สรุปผล, ข้อความแจ้งผู้รายงาน |
-| `SECRETARY_REVIEW` | `IN_PROGRESS` | SECRETARY | เหตุผลที่ส่งกลับ |
-| `EXTERNAL_REFERRAL` | `CLOSED` | SECRETARY | วันที่ได้รับตอบ, ผลแก้ไขจากภายนอก |
+| `SUBMITTED` | `IN_PROGRESS` | SECRETARY, ADMIN | รายการทะเบียน `riskId` (เลือกหรือเปิดใหม่), ประเมินเบื้องต้น (1–5), หน่วยงาน, กำหนดเสร็จ, หมายเหตุ |
+| `SUBMITTED` | `EXTERNAL_REFERRAL` | SECRETARY, ADMIN | หน่วยงานภายนอก, เลขหนังสือ, วันที่ส่ง |
+| `IN_PROGRESS` | `CLOSED` / `COMMITTEE_REVIEW` | SECRETARY, ADMIN | **ฟอร์มเดียว:** สาเหตุ, การแก้ไข, ยุติได้/ไม่ได้, หลักฐาน, ประเมินหลังแก้ไข (1–5) → ระบบเสนอตามข้อ 5.5 → เลือกปิด (สรุปผล + ข้อความแจ้งผู้รายงาน) หรือเข้ากรรมการ; เลือกต่างจากที่เสนอต้องใส่เหตุผล |
+| (ระหว่าง `COMMITTEE_REVIEW`) | — | SECRETARY, ADMIN | สร้างการประชุม, นำเรื่องเข้าวาระ, import รายงานการประชุม (PDF/Word) |
+| `COMMITTEE_REVIEW` | `CLOSED` | SECRETARY, ADMIN | มติที่ประชุม, ข้อความแจ้งผู้รายงาน (ต้อง import รายงานการประชุมแล้ว) |
+| `EXTERNAL_REFERRAL` | `CLOSED` | SECRETARY, ADMIN | วันที่ได้รับตอบ, ผลแก้ไขจากภายนอก |
 
-ทุกการเปลี่ยนสถานะต้องผ่านฟังก์ชันเดียว `transition(reportId, to, actor, payload)` ใน `lib/workflow.ts` ซึ่ง
+ระหว่าง `IN_PROGRESS` เลขานุการ/ADMIN เปลี่ยนหน่วยงานรับผิดชอบได้ (บันทึกเหตุผลในประวัติ)
+
+ทุกการเปลี่ยนสถานะผ่านฟังก์ชันเดียว `transition()` ใน `lib/workflow-server.ts` ซึ่ง
 1. ตรวจว่า `from → to` อยู่ในตารางข้างบน และผู้กระทำมีสิทธิ์
-2. บันทึกข้อมูลของขั้นนั้น + `StatusHistory` ใน transaction เดียวกัน
-3. สร้าง `Notification` ให้ผู้เกี่ยวข้องขั้นถัดไป
+2. บันทึกข้อมูลของขั้นนั้น + `StatusHistory` ใน transaction เดียวกัน (เปลี่ยนสถานะแบบมีเงื่อนไข กันกดซ้ำ)
+3. สร้าง `Notification` (และอีเมล) ให้ผู้เกี่ยวข้อง
+
+### ธง "เฝ้าระวังกรรมการ" ตั้งแต่คัดกรอง
+
+ไม่มีทางลัด `SUBMITTED → COMMITTEE_REVIEW` เพราะ flowchart ให้หน่วยงานแก้ไขก่อนเสมอ แต่ถ้า **การประเมินเบื้องต้น** เข้าเกณฑ์ข้อ 5.5 ระบบติดธง `committeeWatch` และแสดงเรื่องในหน้าวาระกรรมการล่วงหน้า (ไม่เปลี่ยนสถานะ)
 
 ### เหตุเร่งด่วน (Urgent)
 
-- ผู้รายงานติ๊ก "เหตุเร่งด่วน" ได้ตอนสร้างรายงาน หรือเลขานุการตั้งภายหลัง
-- เมื่อเป็นเร่งด่วน: แจ้งเตือนเลขานุการและหัวหน้าหน่วยงานที่เกี่ยวข้อง **ทันที** (in-app + email) แสดงเป็นแถบแดงบนสุดของทุกรายการ และ workflow ยังคงเดินตามปกติ (การช่วยเหลือหน้างานเกิดนอกระบบ ระบบบันทึกเวลาที่รับทราบ)
+- ผู้รายงานติ๊ก "เหตุเร่งด่วน" ได้ตอนสร้างรายงาน หรือเลขานุการ/ADMIN ตั้งภายหลัง
+- แจ้งเตือนเลขานุการและ ADMIN **ทันที** (in-app + email) แสดงเป็นแถบแดงบนสุด workflow เดินตามปกติ ระบบบันทึกเวลาที่รับทราบ
 
 ## 5. Risk Matrix และจุดตัดสินใจ
 
-ประเมินแบบ 5×5: **คะแนน = โอกาสเกิด (Likelihood) × ผลกระทบ (Impact)**
+ประเมินแบบ 5×5: **คะแนน = โอกาสเกิด (Likelihood) × ผลกระทบ (Impact)** ประเมิน 2 ช่วง
+- **เบื้องต้น (`INITIAL`)** — เลขานุการ/ADMIN ประเมินตอนคัดกรอง (ความเสี่ยงก่อนแก้ไข)
+- **คงเหลือ (`RESIDUAL`)** — เลขานุการประเมินหลังหน่วยงานแก้ไข ใช้ตัดสินใจที่จุดตัดสินใจ
 
-| คะแนน | ระดับ | สี |
+### 5.1 เกณฑ์โอกาสเกิด (Likelihood)
+
+| ระดับ | คำอธิบาย | ความถี่โดยประมาณ |
 |---|---|---|
-| 1–4 | ต่ำ (Low) | เขียว |
-| 5–9 | ปานกลาง (Medium) | เหลือง |
-| 10–16 | สูง (High) | ส้ม |
-| 17–25 | สูงมาก (Extreme) | แดง |
+| 1 | น้อยมาก | ไม่เคยเกิด หรือ ≤ 1 ครั้ง/ปีการศึกษา |
+| 2 | น้อย | ประมาณ 1 ครั้ง/ภาคการศึกษา |
+| 3 | ปานกลาง | 2–3 ครั้ง/ภาคการศึกษา |
+| 4 | สูง | ≥ 1 ครั้ง/เดือน |
+| 5 | สูงมาก | ≥ 1 ครั้ง/สัปดาห์ หรือเกิดแทบทุกรุ่น/ทุกรอบรายวิชา |
 
-**จุดตัดสินใจ "ยังรุนแรง เกิดบ่อย หรือยุติปัญหาไม่ได้?"** ระบบเสนอคำตอบ "ใช่" อัตโนมัติเมื่อเข้าเกณฑ์ข้อใดข้อหนึ่ง (OR 4 ข้อ)
+ระบบเสนอระดับโอกาสเกิดจากจำนวนการเกิดซ้ำจริงในทะเบียน (ข้อ 5.4) ผู้ประเมินปรับได้
 
-| เกณฑ์ | ค่าเริ่มต้น | ความหมาย |
-|---|---|---|
-| `likelihood × impact` | ≥ 10 | คะแนน Risk Matrix ถึงเกณฑ์ (ระดับสูงขึ้นไป) |
-| `impact` | ≥ 4 | ผลกระทบคงเหลือรุนแรง แม้โอกาสเกิดต่ำ |
-| `likelihood` | ≥ 4 | มีโอกาสเกิดซ้ำบ่อย |
-| `outcome === "UNRESOLVED"` | — | หน่วยงานสิ้นสุดการแก้ไขแต่ยุติปัญหาไม่ได้ |
+### 5.2 เกณฑ์ผลกระทบ (Impact)
 
-เลขานุการยืนยันหรือเปลี่ยนคำตอบได้ แต่ต้องใส่เหตุผล ทุกการประเมินเก็บเป็นแถวใหม่ (`RiskAssessment.round`) เพื่อดูแนวโน้มความเสี่ยงหลังแต่ละรอบมาตรการ
+ใช้ระดับสูงสุดของมิติที่เข้า
 
-> เกณฑ์ตัวเลขข้างบนเป็นค่าตั้งต้น เก็บไว้ในตาราง `Setting` ให้ ADMIN ปรับได้ ต้องยืนยันกับคณะกรรมการ (ดูข้อ 10)
+| ระดับ | คำอธิบาย | ผู้เรียน (การเรียนรู้ / ความปลอดภัย) | หลักสูตร / มาตรฐาน | ชื่อเสียง / ขอบเขต |
+|---|---|---|---|---|
+| 1 | เล็กน้อย | ไม่กระทบผลการเรียน แก้ได้ทันที | ไม่กระทบ | ภายในรายวิชา, ผู้เรียน < 5 คน |
+| 2 | น้อย | กระทบการเรียนเล็กน้อย ชดเชยได้ในรายวิชา | ต้องปรับแผนการสอนเล็กน้อย | ภายในชั้นปี |
+| 3 | ปานกลาง | กระทบผลการเรียน/ต้องสอบหรือฝึกซ้ำ, บาดเจ็บเล็กน้อย | ไม่บรรลุ CLO บางข้อ | หลายชั้นปี / ร้องเรียนภายในคณะ |
+| 4 | สูง | เลื่อนจบ/ตกค้าง, บาดเจ็บต้องรักษา, ผลกระทบด้านจิตใจรุนแรง | ไม่บรรลุ PLO / ข้อสังเกตจากการประเมินคุณภาพ | ร้องเรียนระดับมหาวิทยาลัย / สื่อท้องถิ่น |
+| 5 | รุนแรงมาก | บาดเจ็บร้ายแรงหรืออันตรายถึงชีวิต, ออกจากการศึกษา | กระทบการรับรองหลักสูตร / สภาวิชาชีพ | ข่าวระดับประเทศ / ฟ้องร้อง |
+
+### 5.3 ตาราง Risk Matrix 5×5
+
+| ผลกระทบ ↓ / โอกาสเกิด → | 1 | 2 | 3 | 4 | 5 |
+|---|---|---|---|---|---|
+| **5** | 5 🟡 | 10 🟠 | 15 🟠 | 20 🔴 | 25 🔴 |
+| **4** | 4 🟢 | 8 🟡 | 12 🟠 | 16 🟠 | 20 🔴 |
+| **3** | 3 🟢 | 6 🟡 | 9 🟡 | 12 🟠 | 15 🟠 |
+| **2** | 2 🟢 | 4 🟢 | 6 🟡 | 8 🟡 | 10 🟠 |
+| **1** | 1 🟢 | 2 🟢 | 3 🟢 | 4 🟢 | 5 🟡 |
+
+| คะแนน | ระดับ | สี | แนวทางจัดการ |
+|---|---|---|---|
+| 1–4 | ต่ำ (Low) | 🟢 เขียว | ยอมรับได้ หน่วยงานแก้ไขตามปกติ |
+| 5–9 | ปานกลาง (Medium) | 🟡 เหลือง | หน่วยงานแก้ไขและติดตาม ผู้คัดกรองตรวจผล |
+| 10–16 | สูง (High) | 🟠 ส้ม | ต้องมีแผนลดความเสี่ยง **เข้าคณะกรรมการ** |
+| 17–25 | สูงมาก (Extreme) | 🔴 แดง | **เข้าคณะกรรมการ** แจ้งผู้บริหาร ติดตามใกล้ชิด |
+
+(ช่วงคะแนนตรงกับ `riskLevelOf()` / `RISK_LEVEL_META` ใน `lib/constants.ts`)
+
+### 5.4 การเกิดซ้ำ (Recurrence)
+
+- นับจากทะเบียน: `recurrenceCount` = จำนวนรายงาน (ไม่นับที่ถูกยกเลิก) ที่ผูกกับรายการทะเบียนเดียวกัน และ `occurredAt` อยู่ในช่วง `recurrence.windowDays` ย้อนหลัง (ค่าตั้งต้น **365 วัน**) รวมเรื่องปัจจุบัน
+- **"ซ้ำบ่อย"** เมื่อ `recurrenceCount ≥ recurrence.threshold` (ค่าตั้งต้น **3 ครั้ง**)
+- เมื่อมีเรื่องใหม่ผูกเข้า ระบบคำนวณ likelihood ที่ควรเป็นของรายการทะเบียนจากความถี่จริง (ตาม 5.1) และเสนอให้ผู้คัดกรองยืนยันการปรับ `currentLikelihood`
+
+### 5.5 จุดตัดสินใจ "ยังรุนแรง เกิดบ่อย หรือยุติปัญหาไม่ได้?"
+
+ระบบเสนอ **"เข้าคณะกรรมการ"** อัตโนมัติเมื่อเข้าเกณฑ์ **ข้อใดข้อหนึ่ง (OR)**
+
+| # | เกณฑ์ | ค่าเริ่มต้น (`Setting`) | ความหมาย |
+|---|---|---|---|
+| 1 | `likelihood × impact` (ประเมินคงเหลือ) | ≥ 10 (`risk.committeeScore`) | ความเสี่ยงระดับสูง / สูงมาก |
+| 2 | `recurrenceCount` | ≥ 3 ใน 365 วัน (`recurrence.threshold`, `recurrence.windowDays`) | เกิดซ้ำบ่อย แม้แต่ละครั้งคะแนนไม่สูง |
+| 3 | `outcome === "UNRESOLVED"` | — | หน่วยงานสิ้นสุดการแก้ไขแต่ยุติปัญหาไม่ได้ |
+
+- ระบบบันทึกว่าเข้าเกณฑ์ข้อไหน (`RiskAssessment.triggers`) และแสดงให้ผู้คัดกรองเห็น
+- ผู้คัดกรองยืนยันหรือเปลี่ยนคำตอบได้ แต่ต้องใส่เหตุผล
+- ทุกการประเมินเก็บเป็นแถวใหม่ (`RiskAssessment.round`) เพื่อดูแนวโน้มความเสี่ยงหลังแต่ละรอบมาตรการ และอัปเดต `current*` ของรายการทะเบียน
+
+> เกณฑ์ตัวเลขและคำอธิบายระดับ 1–5 ข้างบนเป็นค่าตั้งต้น ค่าตัวเลขเก็บไว้ในตาราง `Setting` ให้ ADMIN ปรับได้ ต้องยืนยันกับคณะกรรมการ (ดูข้อ 10)
 
 ## 6. โมเดลข้อมูล (Prisma / MariaDB)
 
-```prisma
-enum Role { REPORTER SECRETARY DEPT_STAFF COMMITTEE ADMIN }
+ดูฉบับเต็มที่ [prisma/schema.prisma](../prisma/schema.prisma) สรุปตารางหลัก:
 
-enum ReportStatus {
-  SUBMITTED ASSIGNED IN_PROGRESS PENDING_ASSESSMENT ASSESSED
-  SECRETARY_REVIEW COMMITTEE_REVIEW MEASURE_IN_PROGRESS
-  EXTERNAL_REFERRAL CLOSED
-}
+| ตาราง | ใช้ทำอะไร |
+|---|---|
+| `User`, `UserRole`, `Department` | ผู้ใช้ (1 role ต่อคน: `ADMIN` / `USER` / `SECRETARY` / `COMMITTEE`) และหน่วยงาน |
+| `RiskCategory`, `RiskRegister` | หมวดหมู่ และทะเบียนความเสี่ยง (ระดับปัจจุบัน L×I, สถานะ, มาตรการควบคุม) |
+| `RiskReport` | เรื่องที่รายงาน: `status` 5 ค่า (`SUBMITTED`, `IN_PROGRESS`, `COMMITTEE_REVIEW`, `EXTERNAL_REFERRAL`, `CLOSED`), `riskId`, หน่วยงาน, ธงเร่งด่วน/เฝ้าระวัง, สรุปตอนปิด |
+| `ActionReport` | ผลการแก้ไขที่เลขานุการบันทึกแทนหน่วยงาน (สาเหตุ, การแก้ไข, ยุติได้/ไม่ได้) |
+| `RiskAssessment` | ประเมิน `INITIAL` (คัดกรอง) / `RESIDUAL` (หลังแก้ไข) + จำนวนเกิดซ้ำ, เกณฑ์ที่เข้า, คำตอบที่ระบบเสนอเทียบกับที่เลือก, เหตุผล |
+| `CommitteeMeeting`, `AgendaItem`, `CommitteeDecision` | การประชุม + ไฟล์รายงานการประชุม (`minutesKey`, `minutesFileName`), วาระ, มติต่อเรื่อง |
+| `ExternalReferral` | การส่งต่อภายนอกและผลตอบกลับ |
+| `Attachment`, `StatusHistory`, `Notification`, `Setting` | ไฟล์แนบ, audit trail (append-only), แจ้งเตือน (+ `emailedAt`), ค่าเกณฑ์ที่ ADMIN ปรับได้ |
 
-enum RiskLevel { LOW MEDIUM HIGH EXTREME }
-
-enum ActionOutcome { RESOLVED UNRESOLVED }
-
-model User {
-  id           Int          @id @default(autoincrement())
-  email        String       @unique
-  passwordHash String
-  name         String
-  roles        UserRole[]
-  departmentId Int?
-  department   Department?  @relation(fields: [departmentId], references: [id])
-  active       Boolean      @default(true)
-  createdAt    DateTime     @default(now())
-}
-
-model UserRole {
-  userId Int
-  role   Role
-  user   User @relation(fields: [userId], references: [id])
-  @@id([userId, role])
-}
-
-model Department {
-  id    Int    @id @default(autoincrement())
-  code  String @unique
-  name  String
-  users User[]
-}
-
-model RiskCategory {            // เช่น หลักสูตร, การสอน, การวัดผล, การฝึกปฏิบัติ, สวัสดิภาพผู้เรียน
-  id     Int     @id @default(autoincrement())
-  name   String
-  active Boolean @default(true)
-}
-
-model RiskReport {
-  id             Int          @id @default(autoincrement())
-  code           String       @unique          // ER-2569-0001
-  title          String
-  description    String       @db.Text
-  categoryId     Int
-  occurredAt     DateTime
-  location       String?                       // สถานที่ / รายวิชา / ชั้นปี
-  isUrgent       Boolean      @default(false)
-  isAnonymous    Boolean      @default(false)  // ซ่อนตัวตนผู้รายงานจากหน่วยงาน
-  status         ReportStatus @default(SUBMITTED)
-  reporterId     Int
-  departmentId   Int?                          // หน่วยงานที่ได้รับมอบหมาย
-  dueDate        DateTime?
-  screeningNote  String?      @db.Text
-  closingSummary String?      @db.Text
-  closedAt       DateTime?
-  createdAt      DateTime     @default(now())
-  updatedAt      DateTime     @updatedAt
-
-  actions        ActionReport[]
-  assessments    RiskAssessment[]
-  decisions      CommitteeDecision[]
-  referral       ExternalReferral?
-  attachments    Attachment[]
-  history        StatusHistory[]
-  @@index([status])
-  @@index([departmentId, status])
-}
-
-model ActionReport {            // ผลการแก้ไข (รอบแรก) หรือผลดำเนินมาตรการ (รอบถัดไป)
-  id         Int      @id @default(autoincrement())
-  reportId   Int
-  round      Int                               // 1 = แก้ไขเบื้องต้น, 2+ = หลังมาตรการ
-  rootCause  String?  @db.Text
-  actionTaken String  @db.Text
-  outcome    ActionOutcome
-  createdById Int
-  createdAt  DateTime @default(now())
-}
-
-model RiskAssessment {
-  id           Int       @id @default(autoincrement())
-  reportId     Int
-  round        Int
-  likelihood   Int                             // 1–5
-  impact       Int                             // 1–5
-  score        Int                             // likelihood × impact
-  level        RiskLevel
-  needsCommittee Boolean                       // คำตอบของจุดตัดสินใจ
-  systemSuggested Boolean                      // ค่าที่ระบบเสนอ (เก็บไว้เทียบ)
-  decisionReason String?  @db.Text
-  assessedById Int
-  confirmedById Int?                           // เลขานุการผู้ยืนยัน
-  createdAt    DateTime  @default(now())
-}
-
-model CommitteeDecision {
-  id          Int       @id @default(autoincrement())
-  reportId    Int
-  meetingRef  String?                          // ครั้งที่ประชุม
-  summary     String    @db.Text
-  measures    Measure[]
-  decidedAt   DateTime  @default(now())
-}
-
-model Measure {
-  id           Int       @id @default(autoincrement())
-  decisionId   Int
-  description  String    @db.Text
-  departmentId Int
-  dueDate      DateTime
-  done         Boolean   @default(false)
-  result       String?   @db.Text
-}
-
-model ExternalReferral {
-  id           Int       @id @default(autoincrement())
-  reportId     Int       @unique
-  organization String
-  letterNo     String?
-  sentAt       DateTime
-  respondedAt  DateTime?
-  outcome      String?   @db.Text
-}
-
-model Attachment {
-  id         Int      @id @default(autoincrement())
-  reportId   Int
-  stage      ReportStatus                      // แนบในขั้นไหน (หลักฐานตอนรายงาน/ตอนแก้ไข)
-  fileName   String
-  storageKey String
-  mimeType   String
-  size       Int
-  uploadedById Int
-  createdAt  DateTime @default(now())
-}
-
-model StatusHistory {           // audit trail ห้ามแก้/ลบ
-  id        Int          @id @default(autoincrement())
-  reportId  Int
-  from      ReportStatus?
-  to        ReportStatus
-  actorId   Int
-  note      String?      @db.Text
-  createdAt DateTime     @default(now())
-}
-
-model Comment { id Int @id @default(autoincrement()) reportId Int authorId Int body String @db.Text internal Boolean @default(true) createdAt DateTime @default(now()) }
-model Notification { id Int @id @default(autoincrement()) userId Int reportId Int? message String readAt DateTime? createdAt DateTime @default(now()) }
-model Setting { key String @id value String }
-```
-
-(relation ที่เหลือละไว้เพื่อให้อ่านง่าย จะเติมครบตอนสร้าง `prisma/schema.prisma` จริง)
+Migration `simplify_roles` แปลงข้อมูลเดิม: `REPORTER`/`DEPT_STAFF` → `USER`; สถานะ `ASSIGNED`/`PENDING_ASSESSMENT`/`ASSESSED`/`SECRETARY_REVIEW` → `IN_PROGRESS`, `MEASURE_IN_PROGRESS` → `COMMITTEE_REVIEW`; ลบตาราง `Measure`
 
 ## 7. โครงสร้างหน้าเว็บ (App Router)
 
 ```
 app/
   (auth)/login/page.tsx
-  (app)/layout.tsx                     # Sidebar + Header (antd Layout) ตาม role
-  (app)/dashboard/page.tsx             # สรุปตามสถานะ, heatmap risk matrix, เรื่องเกินกำหนด, เรื่องเร่งด่วน
+  (app)/layout.tsx                     # Sidebar + Header ตาม role
+  (app)/dashboard/page.tsx             # ตัวเลขภาพรวมทั้งระบบ (ทุกคน) + เร่งด่วน/เกินกำหนด/เกิดซ้ำ (ADMIN/SECRETARY/COMMITTEE)
   (app)/reports/new/page.tsx           # ฟอร์มรายงาน (ทุก role)
-  (app)/reports/page.tsx               # รายการเรื่อง + filter (สถานะ/หน่วยงาน/หมวด/ระดับ/ช่วงเวลา)
-  (app)/reports/[id]/page.tsx          # รายละเอียด + timeline + แผง "สิ่งที่ต้องทำ" ตามสถานะและ role
-  (app)/my-reports/page.tsx            # เรื่องที่ฉันรายงาน (REPORTER)
-  (app)/inbox/page.tsx                 # งานรอดำเนินการของฉัน (คัดกรอง/รับเรื่อง/ประเมิน/พิจารณา)
-  (app)/committee/page.tsx             # วาระเรื่องรอพิจารณา
-  (app)/admin/{users,departments,categories,settings}/page.tsx
-  api/auth/[...nextauth]/route.ts
-  api/attachments/[id]/route.ts        # ดาวน์โหลดไฟล์ พร้อมตรวจสิทธิ์
-lib/
-  prisma.ts          # PrismaClient + PrismaMariaDb adapter (singleton)
-  auth.ts            # authOptions, getCurrentUser(), requireRole()
-  workflow.ts        # ตาราง transition + transition()
-  risk.ts            # calcScore(), levelOf(), suggestNeedsCommittee()
-  notify.ts          # in-app + email
-actions/             # Server Actions ต่อขั้น: submitReport, assignReport, acceptReport, ...
-proxy.ts             # redirect ผู้ที่ยังไม่ login ออกจาก (app)
+  (app)/my-reports/page.tsx            # เรื่องที่ฉันรายงาน
+  (app)/reports/page.tsx               # เรื่องทั้งหมด + ตัวกรอง + ปุ่ม Export (ADMIN/SECRETARY/COMMITTEE)
+  (app)/reports/[id]/page.tsx          # รายละเอียด + stepper + timeline + ฟอร์มของขั้นถัดไป (USER เห็นแบบย่อ)
+  (app)/inbox/page.tsx                 # งานรอดำเนินการ (SECRETARY, ADMIN)
+  (app)/risk-register/...              # ทะเบียนความเสี่ยง (แก้ไขได้: SECRETARY, ADMIN)
+  (app)/committee/...                  # วาระ + การประชุม + import รายงานการประชุม + บันทึกมติ
+  (app)/admin/users/page.tsx           # จัดการผู้ใช้ (ADMIN)
+  (app)/notifications/page.tsx
+  (print)/export/reports/page.tsx      # รายงานสำหรับพิมพ์ / บันทึก PDF
+  api/export/reports/route.ts          # ดาวน์โหลด Excel
+  api/attachments/[id]/route.ts        # ไฟล์แนบ (ตรวจสิทธิ์)
+  api/meetings/[id]/minutes/route.ts   # รายงานการประชุม (ตรวจสิทธิ์)
+lib/       auth, access, workflow(+server), risk, recurrence, queries, export, notify, mail, storage
+actions/   reports (รายงาน/คัดกรอง/ส่งต่อ), handling (บันทึกผล), committee, closing, users, register, notifications
 ```
-
-หน้า `reports/[id]` เป็นหัวใจของระบบ: แสดง stepper ตาม flowchart (ขั้นปัจจุบันไฮไลต์) timeline จาก `StatusHistory` และฟอร์มของขั้นถัดไปเฉพาะเมื่อผู้ใช้มีสิทธิ์ทำขั้นนั้น
 
 ## 8. ความปลอดภัยและความเป็นส่วนตัว
 
-- ตรวจสิทธิ์ใน Server Action / Route Handler ทุกครั้ง (`proxy.ts` เป็นแค่ด่านแรก ไม่ใช่ด่านเดียว)
-- DEPT_STAFF เห็นเฉพาะเรื่องที่มอบหมายให้หน่วยงานตน, REPORTER เห็นเฉพาะเรื่องของตน
-- เรื่องที่ `isAnonymous` ไม่ส่งชื่อผู้รายงานไปหน่วยงาน/กรรมการ (เห็นได้เฉพาะเลขานุการ)
-- ไฟล์แนบเก็บนอก `public/` ดาวน์โหลดผ่าน route ที่ตรวจสิทธิ์ จำกัดชนิดและขนาดไฟล์
+- ตรวจสิทธิ์ใน Server Action / Route Handler ทุกครั้ง (`proxy.ts` เป็นแค่ด่านแรก) และอ่าน role ล่าสุดจากฐานข้อมูลทุกคำขอ: ADMIN เปลี่ยนสิทธิ์หรือปิดบัญชีแล้วมีผลทันที
+- ADMIN / SECRETARY / COMMITTEE เห็นทุกเรื่อง; USER เห็นเฉพาะเรื่องของตนแบบย่อ (ไม่เห็นผลประเมิน การแก้ไข มติ หมายเหตุภายใน)
+- เรื่องที่ `isAnonymous` ไม่แสดงชื่อผู้รายงานต่อคณะกรรมการ (เห็นได้เฉพาะเลขานุการ/ADMIN) และไม่ใส่ชื่อในไฟล์ export
+- ไฟล์แนบและรายงานการประชุมเก็บนอก `public/` ดาวน์โหลดผ่าน route ที่ตรวจสิทธิ์ จำกัดชนิดและขนาดไฟล์
 - `StatusHistory` เป็น append-only
-- รหัสผ่าน hash ด้วย bcrypt; `.env` เก็บ `DATABASE_URL`, `NEXTAUTH_SECRET`, ค่า SMTP
+- รหัสผ่าน hash ด้วย bcrypt (อย่างน้อย 8 ตัวอักษร); `.env` เก็บ `DATABASE_URL`, `NEXTAUTH_SECRET`, ค่า SMTP
 
 ## 9. ลำดับการพัฒนา (Milestones)
 
-1. **พื้นฐาน** — Prisma schema + migration + seed (role, หน่วยงาน, หมวด), login, layout ตาม role
-2. **รายงานและคัดกรอง** — ฟอร์มรายงาน, แนบไฟล์, คัดกรอง/มอบหมาย, ส่งต่อภายนอก, ธงเร่งด่วน
-3. **หน่วยงานแก้ไข + Risk Matrix** — รับเรื่อง, รายงานผล, ประเมิน, จุดตัดสินใจ
-4. **ปิดเรื่อง / คณะกรรมการ** — ตรวจหลักฐานและปิดเรื่อง, วาระกรรมการ, มาตรการ, วงจรประเมินซ้ำ
-5. **Dashboard + แจ้งเตือน** — สรุปสถิติ, heatmap, เรื่องเกินกำหนด, email
-6. **ทดสอบ** — unit test ของ `workflow.ts` และ `risk.ts` ครอบคลุมทุกเส้นทางใน flowchart
+1. ✅ **พื้นฐาน** — Prisma schema + migration + seed, login, layout ตาม role
+2. ✅ **รายงาน คัดกรอง และทะเบียน** — ฟอร์มรายงาน, แนบไฟล์, ทะเบียนความเสี่ยง, คัดกรอง, ส่งต่อภายนอก, ธงเร่งด่วน/เฝ้าระวัง
+3. ✅ **บันทึกผลแก้ไข + Risk Matrix** — ฟอร์มเดียว: ผลแก้ไข + ประเมิน + จุดตัดสินใจ + ปิดเรื่อง
+4. ✅ **คณะกรรมการ** — การประชุม, วาระ, import รายงานการประชุม, มติ + ปิดเรื่อง
+5. ✅ **Dashboard + แจ้งเตือน + Export** — ภาพรวม, heatmap, เกินกำหนด, แจ้งเตือนในระบบ + email, Excel / PDF
+6. ✅ **จัดการผู้ใช้** — 4 role, หน้าผู้ใช้งานสำหรับ ADMIN
+7. ⏳ **ที่เหลือ** — หน้าหน่วยงาน/หมวด/เกณฑ์ (ADMIN), อีเมลเตือนเรื่องใกล้/เกินกำหนด (งานตามเวลา)
 
 ## 10. ประเด็นที่ต้องยืนยันกับผู้ใช้งาน
 
-1. ค่าเกณฑ์ทั้ง 4 ข้อของจุดตัดสินใจ (ค่าตั้งต้นในข้อ 5)
-2. อนุญาตการรายงานแบบไม่ระบุตัวตนหรือไม่ และต้อง login ก่อนรายงานหรือไม่
-3. เลขานุการปฏิเสธ/รวมเรื่องซ้ำตั้งแต่ขั้นคัดกรองได้หรือไม่ (flowchart ไม่ได้ระบุ)
-4. ระยะเวลา (SLA) ของแต่ละขั้น เช่น คัดกรองภายในกี่วัน แก้ไขภายในกี่วัน
-5. วงจร "ประเมินซ้ำ" มีจำนวนรอบสูงสุดหรือไม่ และใครยืนยันคำตอบที่จุดตัดสินใจ (เลขานุการหรือกรรมการ)
+1. ค่าเกณฑ์ของจุดตัดสินใจ (คะแนน ≥ 10, เกิดซ้ำ ≥ 3 ครั้งใน 365 วัน) และคำอธิบายระดับ 1–5 ในข้อ 5.1–5.2 ต้องให้คณะกรรมการรับรอง
+2. รอบการทบทวนทะเบียนความเสี่ยง (เช่น ทุกภาคการศึกษา)
+3. อนุญาตการรายงานแบบไม่ระบุตัวตนหรือไม่ และต้อง login ก่อนรายงานหรือไม่
+4. เลขานุการปฏิเสธ/รวมเรื่องซ้ำตั้งแต่ขั้นคัดกรองได้หรือไม่ (flowchart ไม่ได้ระบุ)
+5. ระยะเวลา (SLA) ของแต่ละขั้น และความถี่การประชุมกรรมการ
 6. การ login ใช้บัญชีในระบบเอง หรือเชื่อมกับระบบบัญชีขององค์กร (LDAP / SSO)

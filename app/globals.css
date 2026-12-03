@@ -2,33 +2,47 @@
 
 /* ค่าเดียวกับ lib/theme.ts */
 :root {
-  --purple: #7e57c2;
-  --purple-deep: #5b3a99;
-  --purple-soft: #e9e0f8;
-  --purple-mist: #f4effc;
-  --green: #3f9b6e;
-  --green-deep: #1f6b45;
-  --green-soft: #ddf1e5;
-  --green-mist: #eef7f1;
-  --ink: #2e2a3a;
-  --ink-muted: #6e6880;
-  --line: #e7e2f0;
-  --page: #f7f5fb;
+  --primary: #32745b;
+  --primary-hover: #245e47;
+  --green-dark: #204d3c;
+  --active-menu: #2f6a52;
+  --mint: #edf5ef;
+  --ink: #243e34;
+  --ink-muted: #6e7d73;
+  --line: #e1e8dc;
+  --page: #f3f6f1;
+
+  --sidebar-bg: #17392d;
+  --sidebar-fg: #c9ddd1;
+  --sidebar-muted: #7fa592;
+  --focus-ring: #f2c46d;
+  --badge: #e07a4f;
+
+  --danger: #b14a33;
+  --error-text: #a3391f;
+  --alert-border: #ecc5b9;
+  --alert-bg: #fffaf8;
 }
 
 @theme inline {
-  --color-purple: var(--purple);
-  --color-purple-deep: var(--purple-deep);
-  --color-purple-soft: var(--purple-soft);
-  --color-purple-mist: var(--purple-mist);
-  --color-green: var(--green);
-  --color-green-deep: var(--green-deep);
-  --color-green-soft: var(--green-soft);
-  --color-green-mist: var(--green-mist);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-green-dark: var(--green-dark);
+  --color-active-menu: var(--active-menu);
+  --color-mint: var(--mint);
   --color-ink: var(--ink);
   --color-ink-muted: var(--ink-muted);
   --color-line: var(--line);
   --color-page: var(--page);
+  --color-sidebar: var(--sidebar-bg);
+  --color-sidebar-fg: var(--sidebar-fg);
+  --color-sidebar-muted: var(--sidebar-muted);
+  --color-focus-ring: var(--focus-ring);
+  --color-badge: var(--badge);
+  --color-danger: var(--danger);
+  --color-error-text: var(--error-text);
+  --color-alert-border: var(--alert-border);
+  --color-alert-bg: var(--alert-bg);
   --font-sans: var(--font-thai);
 }
 
@@ -36,4 +50,47 @@ body {
   background: var(--page);
   color: var(--ink);
   font-family: var(--font-thai), system-ui, sans-serif;
+}
+
+/* focus ring บน sidebar สีเหลืองทอง ให้เห็นชัดบนพื้นเขียวเข้ม */
+.app-sider :focus-visible {
+  outline: 2px solid var(--focus-ring) !important;
+  outline-offset: 2px;
+}
+
+/* หน้ารายงานสำหรับพิมพ์ / PDF */
+.print-table th,
+.print-table td {
+  border: 1px solid var(--line);
+  padding: 6px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+.print-table th {
+  background: var(--mint);
+  color: var(--green-dark);
+  font-weight: 600;
+}
+.print-table tr {
+  break-inside: avoid;
+}
+@media print {
+  @page {
+    size: A4 landscape;
+    margin: 12mm;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-page {
+    padding: 0 !important;
+    max-width: none !important;
+  }
+  .print-table thead {
+    display: table-header-group;
+  }
+  body {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
 }

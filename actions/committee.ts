@@ -1,0 +1,142 @@
+"use server";
+
+// การประชุมกรรมการ: เลขานุการจัดวาระ import รายงานการประชุม บันทึกมติแล้วปิดเรื่อง
+
+import { revalidatePath } from "next/cache";
+import { date, fail, int, type ActionResult } from "@/lib/action-result";
+import { requireRole } from "@/lib/auth";
+import { notify } from "@/lib/notify";
+import { prisma } from "@/lib/prisma";
+import { removeFiles, saveFiles, validateFiles } from "@/lib/storage";
+import { errorMessage, transition, WorkflowError } from "@/lib/workflow-server";
+
+function refresh() {
+  revalidatePath("/", "layout");
+}
+
+/* ---------------- การประชุมและวาระ ---------------- */
+
+export async function createMeeting(input: { meetingNo: string; meetingDate: string; reportIds?: number[] }): Promise<
+  ActionResult<{ id: number }>
+> {
+  const user = await requireRole("SECRETARY", "ADMIN");
+  const meetingNo = input.meetingNo?.trim().slice(0, 100);
+  const meetingDate = date(input.meetingDate);
+  if (!meetingNo) return fail("กรุณาระบุครั้งที่ประชุม");
+  if (!meetingDate) return fail("กรุณาระบุวันที่ประชุม");
+
+  const meeting = await prisma.$transaction(async (tx) => {
+    const m = await tx.committeeMeeting.create({ data: { meetingNo, meetingDate, createdById: user.id } });
+    const ids = await eligibleReportIds(tx, input.reportIds ?? []);
+    if (ids.length) {
+      await tx.agendaItem.createMany({ data: ids.map((reportId, i) => ({ meetingId: m.id, reportId, order: i + 1 })) });
+    }
+    return m;
+  });
+  refresh();
+  return { ok: true, id: meeting.id };
+}
+
+/** นำเข้าวาระได้เฉพาะเรื่องที่อยู่ในสถานะรอเข้าที่ประชุม */
+async function eligibleReportIds(tx: Pick<typeof prisma, "riskReport">, ids: number[]) {
+  if (!ids.length) return [];
+  const rows = await tx.riskReport.findMany({ where: { id: { in: ids }, status: "COMMITTEE_REVIEW" }, select: { id: true } });
+  const ok = new Set(rows.map((r) => r.id));
+  return ids.filter((id) => ok.has(id));
+}
+
+export async function addToAgenda(meetingId: number, reportIds: number[]): Promise<ActionResult> {
+  await requireRole("SECRETARY", "ADMIN");
+  try {
+    await prisma.$transaction(async (tx) => {
+      const meeting = await tx.committeeMeeting.findUnique({ where: { id: meetingId }, include: { agenda: true } });
+      if (!meeting) throw new WorkflowError("ไม่พบการประชุม");
+      const existing = new Set(meeting.agenda.map((a) => a.reportId));
+      const ids = (await eligibleReportIds(tx, reportIds)).filter((id) => !existing.has(id));
+      let order = meeting.agenda.reduce((m, a) => Math.max(m, a.order), 0);
+      if (ids.length) {
+        await tx.agendaItem.createMany({ data: ids.map((reportId) => ({ meetingId, reportId, order: ++order })) });
+      }
+    });
+  } catch (e) {
+    return fail(errorMessage(e));
+  }
+  refresh();
+  return { ok: true };
+}
+
+export async function removeFromAgenda(meetingId: number, reportId: number): Promise<ActionResult> {
+  await requireRole("SECRETARY", "ADMIN");
+  const decided = await prisma.committeeDecision.count({ where: { meetingId, reportId } });
+  if (decided) return fail("บันทึกมติของเรื่องนี้แล้ว ถอดออกจากวาระไม่ได้");
+  await prisma.agendaItem.deleteMany({ where: { meetingId, reportId } });
+  refresh();
+  return { ok: true };
+}
+
+/* ---------------- รายงานการประชุม (import ไฟล์) ---------------- */
+
+export async function uploadMinutes(formData: FormData): Promise<ActionResult> {
+  await requireRole("SECRETARY", "ADMIN");
+  const meetingId = int(formData.get("meetingId"));
+  const file = formData.get("file");
+  if (meetingId == null) return fail("ไม่พบการประชุม");
+  if (!(file instanceof File) || file.size === 0) return fail("กรุณาเลือกไฟล์รายงานการประชุม");
+  const fileError = validateFiles([file]);
+  if (fileError) return fail(fileError);
+
+  const meeting = await prisma.committeeMeeting.findUnique({ where: { id: meetingId } });
+  if (!meeting) return fail("ไม่พบการประชุม");
+
+  const [stored] = await saveFiles([file]);
+  try {
+    await prisma.committeeMeeting.update({
+      where: { id: meetingId },
+      data: { minutesKey: stored.storageKey, minutesFileName: stored.fileName, minutesMimeType: stored.mimeType, minutesSize: stored.size },
+    });
+  } catch (e) {
+    await removeFiles([stored.storageKey]);
+    return fail(errorMessage(e));
+  }
+  // แทนที่ไฟล์เดิม: ลบไฟล์เก่าหลังบันทึกไฟล์ใหม่สำเร็จ
+  if (meeting.minutesKey) await removeFiles([meeting.minutesKey]);
+  refresh();
+  return { ok: true };
+}
+
+/* ---------------- บันทึกมติและปิดเรื่อง ---------------- */
+
+export type DecisionRecordInput = { reportId: number; meetingId: number; summary: string; messageToReporter?: string };
+
+/** บันทึกมติของเรื่องในวาระ แล้วปิดเรื่อง (ต้อง import รายงานการประชุมก่อน) */
+export async function recordDecision(input: DecisionRecordInput): Promise<ActionResult> {
+  const user = await requireRole("SECRETARY", "ADMIN");
+  const summary = input.summary?.trim().slice(0, 5000);
+  const message = input.messageToReporter?.trim().slice(0, 500);
+  if (!summary) return fail("กรุณาสรุปมติที่ประชุม");
+
+  try {
+    await transition(input.reportId, "closeCommittee", user, async (tx, report) => {
+      const meeting = await tx.committeeMeeting.findUnique({ where: { id: input.meetingId } });
+      if (!meeting) throw new WorkflowError("ไม่พบการประชุม");
+      if (!meeting.minutesKey) throw new WorkflowError("กรุณา import รายงานการประชุมก่อนบันทึกมติ");
+      await tx.agendaItem.upsert({
+        where: { meetingId_reportId: { meetingId: meeting.id, reportId: report.id } },
+        update: {},
+        create: { meetingId: meeting.id, reportId: report.id, order: (await tx.agendaItem.count({ where: { meetingId: meeting.id } })) + 1 },
+      });
+      await tx.committeeDecision.create({
+        data: { reportId: report.id, meetingId: meeting.id, summary, recordedById: user.id, decidedAt: meeting.meetingDate },
+      });
+      await notify(tx, [report.reporterId], `ปิดเรื่อง ${report.code} แล้ว${message ? `: ${message}` : ""}`, report.id, user.id);
+      return {
+        note: `มติที่ประชุม ${meeting.meetingNo}: ${summary}`,
+        data: { closingSummary: `มติที่ประชุม ${meeting.meetingNo}: ${summary}`, closedAt: new Date() },
+      };
+    });
+  } catch (e) {
+    return fail(errorMessage(e));
+  }
+  refresh();
+  return { ok: true };
+}

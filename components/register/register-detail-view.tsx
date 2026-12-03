@@ -1,0 +1,187 @@
+"use client";
+
+import { Button, Card, Col, Descriptions, Row, Table } from "antd";
+import type { TableColumnsType } from "antd";
+import { ArrowLeft, Repeat, Siren } from "lucide-react";
+import Link from "next/link";
+import { useState } from "react";
+import RiskMatrix from "@/components/dashboard/risk-matrix";
+import RiskBadge from "@/components/risk-badge";
+import StatusBadge from "@/components/status-badge";
+import { STATUS_META } from "@/lib/constants";
+import { fmtDate } from "@/lib/format";
+import type { RegisterRow } from "@/lib/queries";
+import type { RiskSettings } from "@/lib/risk";
+import type { ReportStatus } from "@/lib/workflow";
+import RiskFormModal, { REGISTER_STATUS } from "./risk-form-modal";
+
+type Option = { id: number; name: string };
+type LinkedReport = {
+  id: number;
+  code: string;
+  title: string | null;
+  status: ReportStatus;
+  occurredAt: string;
+  isUrgent: boolean;
+  department: string | null;
+  scores: { stage: "INITIAL" | "RESIDUAL"; round: number; score: number }[];
+  visible: boolean;
+};
+
+export default function RegisterDetailView({
+  row,
+  reports,
+  settings,
+  canEdit,
+  categories,
+  departments,
+}: {
+  row: RegisterRow;
+  reports: LinkedReport[];
+  settings: RiskSettings;
+  canEdit: boolean;
+  categories: Option[];
+  departments: Option[];
+}) {
+  const [open, setOpen] = useState(false);
+  const frequent = row.recentCount >= settings.recurrenceThreshold;
+
+  const columns: TableColumnsType<LinkedReport> = [
+    {
+      title: "เลขที่",
+      dataIndex: "code",
+      width: 150,
+      render: (c: string, r) => (
+        <span className="flex items-center gap-1.5 whitespace-nowrap">
+          {r.isUrgent && <Siren size={15} className="text-error-text" />}
+          {r.visible ? <Link href={`/reports/${r.id}`}>{c}</Link> : c}
+        </span>
+      ),
+    },
+    {
+      title: "เรื่อง",
+      dataIndex: "title",
+      ellipsis: true,
+      render: (t: string | null) => t ?? <span className="text-ink-muted">เรื่องของหน่วยงานอื่น</span>,
+    },
+    { title: "วันที่เกิด", dataIndex: "occurredAt", width: 130, render: (d: string) => fmtDate(d) },
+    { title: "หน่วยงาน", dataIndex: "department", width: 180, ellipsis: true, render: (d: string | null) => d ?? "—" },
+    {
+      title: "คะแนน (เบื้องต้น → ล่าสุด)",
+      key: "scores",
+      width: 210,
+      render: (_, r) => {
+        if (r.scores.length === 0) return <span className="text-ink-muted">—</span>;
+        const first = r.scores[0];
+        const last = r.scores.at(-1)!;
+        return (
+          <span className="flex items-center gap-1">
+            <RiskBadge score={first.score} />
+            {r.scores.length > 1 && (
+              <>
+                → <RiskBadge score={last.score} />
+              </>
+            )}
+          </span>
+        );
+      },
+    },
+    {
+      title: "สถานะ",
+      dataIndex: "status",
+      width: 180,
+      render: (s: ReportStatus) => <StatusBadge tone={STATUS_META[s].tone}>{STATUS_META[s].label}</StatusBadge>,
+    },
+  ];
+
+  return (
+    <div className="mx-auto flex max-w-350 flex-col gap-5">
+      <div>
+        <Link href="/risk-register" className="mb-2 inline-flex items-center gap-1 text-sm text-ink-muted! hover:text-primary!">
+          <ArrowLeft size={14} /> ทะเบียนความเสี่ยง
+        </Link>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              <span className="font-semibold text-ink">{row.code}</span>
+              <StatusBadge tone={REGISTER_STATUS[row.status].tone}>{REGISTER_STATUS[row.status].label}</StatusBadge>
+              {frequent && (
+                <StatusBadge tone="error">
+                  <Repeat size={12} className="mr-1" /> เกิดซ้ำบ่อย
+                </StatusBadge>
+              )}
+            </div>
+            <h2 className="m-0 mt-1 text-xl font-semibold text-green-dark">{row.title}</h2>
+          </div>
+          {canEdit && <Button onClick={() => setOpen(true)}>แก้ไข / ทบทวน</Button>}
+        </div>
+      </div>
+
+      <Row gutter={[20, 20]}>
+        <Col xs={24} xl={15}>
+          <Card title="ข้อมูลความเสี่ยง" className="h-full">
+            <Descriptions
+              column={{ xs: 1, md: 2 }}
+              size="small"
+              items={[
+                { key: "cat", label: "หมวดหมู่", children: row.category },
+                { key: "own", label: "หน่วยงานเจ้าของ", children: row.ownerDepartment },
+                {
+                  key: "lvl",
+                  label: "ระดับปัจจุบัน",
+                  children: (
+                    <span>
+                      <RiskBadge score={row.score} />{" "}
+                      <span className="text-xs text-ink-muted">
+                        ({row.likelihood} × {row.impact})
+                      </span>
+                    </span>
+                  ),
+                },
+                {
+                  key: "rec",
+                  label: `เกิดใน ${settings.recurrenceWindowDays} วัน`,
+                  children: (
+                    <span className={frequent ? "font-semibold text-error-text" : ""}>
+                      {row.recentCount} ครั้ง (เกณฑ์ซ้ำบ่อย ≥ {settings.recurrenceThreshold})
+                    </span>
+                  ),
+                },
+                { key: "tot", label: "เหตุการณ์ทั้งหมด", children: `${row.totalReports} เรื่อง` },
+                { key: "rev", label: "ทบทวนล่าสุด", children: fmtDate(row.reviewedAt) },
+              ]}
+            />
+            <div className="mt-4 text-sm">
+              <div className="mb-1 font-medium text-green-dark">รายละเอียด</div>
+              <p className="m-0 whitespace-pre-wrap text-ink">{row.description}</p>
+            </div>
+            <div className="mt-4 text-sm">
+              <div className="mb-1 font-medium text-green-dark">มาตรการควบคุมที่มีอยู่</div>
+              <p className="m-0 whitespace-pre-wrap text-ink">{row.controls || <span className="text-ink-muted">ยังไม่ระบุ</span>}</p>
+            </div>
+          </Card>
+        </Col>
+        <Col xs={24} xl={9}>
+          <Card title="ตำแหน่งบน Risk Matrix" className="h-full">
+            <RiskMatrix counts={[]} highlight={[row.likelihood, row.impact]} unit="รายการ" />
+          </Card>
+        </Col>
+      </Row>
+
+      <Card title={`เหตุการณ์ที่ผูกกับรายการนี้ (${reports.length})`} styles={{ body: { padding: 0 } }}>
+        <Table<LinkedReport>
+          rowKey="id"
+          columns={columns}
+          dataSource={reports}
+          pagination={reports.length > 20 ? { pageSize: 20 } : false}
+          scroll={{ x: 950 }}
+          locale={{ emptyText: "ยังไม่มีเหตุการณ์ที่ผูก" }}
+        />
+      </Card>
+
+      {canEdit && (
+        <RiskFormModal open={open} initial={row} onClose={() => setOpen(false)} categories={categories} departments={departments} />
+      )}
+    </div>
+  );
+}
