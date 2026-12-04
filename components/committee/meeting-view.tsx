@@ -95,11 +95,11 @@ export default function MeetingView({
             <Card
               key={item.id}
               title={
-                <span className="flex flex-wrap items-center gap-2">
+                <span className="flex flex-wrap items-center gap-2 py-2 whitespace-normal">
                   <span className="text-ink-muted">วาระที่ {idx + 1}</span>
                   {r.isUrgent && <Siren size={15} className="text-error-text" />}
                   <Link href={`/reports/${r.id}`}>{r.code}</Link>
-                  <span className="truncate font-normal">{r.title}</span>
+                  <span className="font-normal whitespace-normal">{r.title}</span>
                 </span>
               }
               extra={

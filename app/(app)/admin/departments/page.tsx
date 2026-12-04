@@ -1,8 +1,6 @@
-import type { Metadata } from "next";
-import ComingSoon from "@/components/coming-soon";
+import { redirect } from "next/navigation";
 
-export const metadata: Metadata = { title: "หน่วยงาน" };
-
+// จัดการหน่วยงานย้ายไปอยู่ในหน้าตั้งค่าข้อมูลพื้นฐาน
 export default function Page() {
-  return <ComingSoon title="หน่วยงาน" description="จัดการรายชื่อหน่วยงาน (อยู่ระหว่างพัฒนา)" />;
+  redirect("/admin/options?tab=DEPARTMENT");
 }

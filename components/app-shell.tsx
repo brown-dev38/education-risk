@@ -13,7 +13,7 @@ import { ROLE_META, SIDER_COOKIE } from "@/lib/constants";
 import { matchNav, navFor, type NavItem } from "@/lib/navigation";
 import type { Role } from "@/lib/workflow";
 
-const { Header, Sider, Content } = Layout;
+const { Header, Sider, Content, Footer } = Layout;
 
 const SIDER_WIDTH = 264;
 const SIDER_COLLAPSED_WIDTH = 76; // ย่อเหลือเฉพาะไอคอน ไม่ซ่อนทั้งหมด
@@ -119,7 +119,7 @@ export default function AppShell({
         <div className="flex h-full flex-col">
           <Link
             href="/dashboard"
-            className={`flex shrink-0 items-center gap-3 border-b border-white/10 py-4 ${collapsed ? "justify-center px-0" : "px-4"}`}
+            className={`flex h-20 shrink-0 items-center gap-3 border-b border-white/10 ${collapsed ? "justify-center px-0" : "px-4"}`}
           >
             <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-white shadow-sm">
               <Image src="/logo.png" alt="โลโก้คณะแพทยศาสตร์ มหาวิทยาลัยพะเยา" width={38} height={38} priority />
@@ -170,7 +170,9 @@ export default function AppShell({
             className="text-ink-muted!"
           />
           <div className="min-w-0 flex-1 leading-tight">
-            <div className="truncate text-lg font-bold text-green-dark">Education Risk</div>
+            <div className="truncate text-lg font-bold text-green-dark">
+              Education <span className="text-brand-red">Risk</span>
+            </div>
             <div className="truncate text-xs text-ink-muted">ระบบความเสี่ยงด้านการศึกษา</div>
           </div>
 
@@ -198,6 +200,16 @@ export default function AppShell({
           {current && <span className="sr-only">{current.label}</span>}
           {children}
         </Content>
+
+        <Footer className="flex flex-col gap-1 border-t border-line bg-transparent! px-4! py-3! text-[11px]! leading-relaxed! text-ink-muted! sm:flex-row sm:items-center sm:justify-between md:px-6!">
+          <span>
+            <span className="font-semibold text-green-dark">
+              Education <span className="text-brand-red">Risk</span>
+            </span>{" "}
+            · ระบบความเสี่ยงด้านการศึกษา
+          </span>
+          <span>© 2026 คณะแพทยศาสตร์ มหาวิทยาลัยพะเยา</span>
+        </Footer>
       </Layout>
     </Layout>
   );

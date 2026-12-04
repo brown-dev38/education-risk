@@ -3,15 +3,18 @@
 import { Alert, Card, Col, Descriptions, Empty, Row, Tabs, Tag, Timeline } from "antd";
 import { ArrowLeft, Eye, FileText, Gavel, Paperclip, Siren } from "lucide-react";
 import Link from "next/link";
+import { useState } from "react";
 import RiskBadge from "@/components/risk-badge";
 import StatusBadge from "@/components/status-badge";
 import { STATUS_META } from "@/lib/constants";
 import { fmtDate, fmtDateTime, fmtSize, isOverdue } from "@/lib/format";
+import { emptyLookups, type LookupOptions } from "@/lib/lookups";
 import type { RegisterRow, ReportDetail } from "@/lib/queries";
-import { TRIGGER_LABEL, type CommitteeTrigger, type RiskSettings } from "@/lib/risk";
+import { IMPACT_SCALE, TRIGGER_LABEL, type CommitteeTrigger, type RiskSettings } from "@/lib/risk";
 import { availableTransitions, type ReportStatus, type Role } from "@/lib/workflow";
 import { CloseReferralForm } from "./closing-forms";
-import FlowSteps from "./flow-steps";
+import FlowSteps, { currentStep, MAIN_STEPS, REFERRAL_STEPS } from "./flow-steps";
+import { EditClosing, EditDecision, EditReferral, EditReportInfo, EditResult, EditScreening } from "./step-edit-modals";
 import { RecordResultForm } from "./handling-forms";
 import ReassignButton from "./reassign-button";
 import ReferForm from "./refer-form";
@@ -19,7 +22,7 @@ import ScreeningForm from "./screening-form";
 import UrgentControls from "./urgent-controls";
 
 type Option = { id: number; name: string };
-export type DetailExtras = { recurrenceNow: number; accept: string; maxFiles: number };
+export type DetailExtras = { recurrenceNow: number; accept: string; maxFiles: number; lookups?: LookupOptions };
 
 /** ใครต้องทำอะไรต่อ ในแต่ละสถานะ */
 const WAITING_FOR: Record<ReportStatus, string> = {
@@ -97,86 +100,44 @@ export default function ReportDetailView({
         />
       )}
 
-      <Card>
-        <FlowSteps status={report.status} referred={!!report.referral} />
-      </Card>
+      {viewer.staff ? (
+        <StepView
+          report={report}
+          actions={actions}
+          screener={screener}
+          canEdit={screener}
+          register={register}
+          categories={categories}
+          departments={departments}
+          settings={settings}
+          extras={extras}
+        />
+      ) : (
+        <Card>
+          <FlowSteps status={report.status} referred={!!report.referral} />
+        </Card>
+      )}
 
       <Row gutter={[20, 20]}>
         <Col xs={24} xl={viewer.staff ? 15 : 24} className="flex flex-col gap-5">
-          <Card title={viewer.staff ? "สิ่งที่ต้องทำ" : "สถานะ"}>
-            <NextStep
-              report={report}
-              actions={actions}
-              screener={screener}
-              register={register}
-              categories={categories}
-              departments={departments}
-              settings={settings}
-              extras={extras}
-            />
-          </Card>
-
-          <Card title="รายละเอียดเหตุการณ์">
-            <Descriptions
-              column={{ xs: 1, md: 2 }}
-              size="small"
-              items={[
-                { key: "cat", label: "หมวดหมู่", children: report.category.name },
-                { key: "at", label: "วันที่เกิดเหตุ", children: fmtDateTime(report.occurredAt) },
-                { key: "loc", label: "สถานที่ / รายวิชา", children: report.location || "—" },
-                {
-                  key: "rep",
-                  label: "ผู้รายงาน",
-                  children: report.reporter ? report.reporter.name : <span className="text-ink-muted">ไม่เปิดเผย</span>,
-                },
-                { key: "created", label: "วันที่รายงาน", children: fmtDateTime(report.createdAt) },
-                ...(report.isAnonymous && report.reporter
-                  ? [{ key: "anon", label: "การเปิดเผย", children: <Tag>ไม่เปิดเผยต่อคณะกรรมการ</Tag> }]
-                  : []),
-              ]}
-            />
-            <div className="mt-4 rounded-lg bg-page p-4 text-sm leading-relaxed whitespace-pre-wrap text-ink">{report.description}</div>
-          </Card>
-
-          {report.actions.length > 0 && (
-            <Card title="ผลการแก้ไขของหน่วยงาน">
-              <ul className="m-0 flex list-none flex-col gap-3 p-0">
-                {report.actions.map((a) => (
-                  <li key={a.id} className="rounded-lg border border-line p-4 text-sm">
-                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-medium text-green-dark">บันทึกโดย {a.createdBy.name}</span>
-                      <StatusBadge tone={a.outcome === "RESOLVED" ? "success" : "error"}>
-                        {a.outcome === "RESOLVED" ? "ยุติปัญหาได้" : "ยุติปัญหาไม่ได้"}
-                      </StatusBadge>
-                    </div>
-                    {a.rootCause && (
-                      <div className="mb-2">
-                        <div className="text-xs text-ink-muted">สาเหตุ</div>
-                        <div className="whitespace-pre-wrap text-ink">{a.rootCause}</div>
-                      </div>
-                    )}
-                    <div className="text-xs text-ink-muted">การแก้ไข</div>
-                    <div className="whitespace-pre-wrap text-ink">{a.actionTaken}</div>
-                    <div className="mt-2 text-xs text-ink-muted">{fmtDateTime(a.createdAt)}</div>
-                  </li>
-                ))}
-              </ul>
-            </Card>
-          )}
-
-          {report.decisions.length > 0 && (
-            <Card title="มติคณะกรรมการ">
-              <ul className="m-0 flex list-none flex-col gap-3 p-0">
-                {report.decisions.map((d) => (
-                  <li key={d.id} className="rounded-lg border border-line p-4 text-sm">
-                    <Link href={`/committee/meetings/${d.meeting.id}`} className="font-medium">
-                      การประชุมครั้งที่ {d.meeting.meetingNo} · {fmtDate(d.meeting.meetingDate)}
-                    </Link>
-                    <p className="m-0 mt-1 whitespace-pre-wrap text-ink">{d.summary}</p>
-                  </li>
-                ))}
-              </ul>
-            </Card>
+          {!viewer.staff && (
+            <>
+              <Card title="สถานะ">
+                <NextStep
+                  report={report}
+                  actions={actions}
+                  screener={false}
+                  register={register}
+                  categories={categories}
+                  departments={departments}
+                  settings={settings}
+                  extras={extras}
+                />
+              </Card>
+              <Card title="รายละเอียดเหตุการณ์">
+                <ReportInfo report={report} />
+              </Card>
+            </>
           )}
 
           <Card title={`ไฟล์แนบ (${report.attachments.length})`}>
@@ -350,7 +311,13 @@ function NextStep({
             label: "คัดกรองและมอบหมาย",
             children: (
               <ScreeningForm
-                report={{ id: report.id, title: report.title, description: report.description, categoryId: report.categoryId }}
+                report={{
+                  id: report.id,
+                  title: report.title,
+                  description: report.description,
+                  categoryId: report.categoryId,
+                  reportedSeverity: report.reportedSeverity,
+                }}
                 register={register}
                 categories={categories}
                 departments={departments}
@@ -405,5 +372,295 @@ function NextStep({
       </div>
       {report.status === "CLOSED" && report.closingSummary && <div className="rounded-lg bg-mint p-3">{report.closingSummary}</div>}
     </div>
+  );
+}
+
+/* ---------------- ดูข้อมูลย้อนหลังทีละขั้น (ADMIN / SECRETARY / COMMITTEE) ---------------- */
+
+function ReportInfo({ report }: { report: ReportDetail }) {
+  return (
+    <>
+      <Descriptions
+        column={{ xs: 1, md: 2 }}
+        size="small"
+        items={[
+          { key: "title", label: "หัวข้อ", children: report.title },
+          { key: "cat", label: "หมวดหมู่", children: report.category.name },
+          { key: "at", label: "วันที่เกิดเหตุ", children: fmtDateTime(report.occurredAt) },
+          { key: "program", label: "หลักสูตร", children: report.program || "—" },
+          { key: "year", label: "ชั้นปี", children: report.yearLevels.map((y) => y.name).join(", ") || "—" },
+          { key: "site", label: "หน่วยงานหรือแหล่งฝึก", children: report.site || "—" },
+          { key: "course", label: "รายวิชาหรือกิจกรรม", children: report.course || "—" },
+          { key: "witness", label: "ผู้พบเห็นเหตุการณ์", children: report.witness || "—" },
+          {
+            key: "severity",
+            label: "ความรุนแรงเบื้องต้น (ผู้รายงาน)",
+            children: report.reportedSeverity ? `${report.reportedSeverity} — ${IMPACT_SCALE[report.reportedSeverity - 1]?.label ?? ""}` : "—",
+          },
+          { key: "loc", label: "สถานที่เพิ่มเติม", children: report.location || "—" },
+          {
+            key: "rep",
+            label: "ผู้รายงาน",
+            children: report.reporter ? report.reporter.name : <span className="text-ink-muted">ไม่เปิดเผย</span>,
+          },
+          { key: "created", label: "วันที่รายงาน", children: fmtDateTime(report.createdAt) },
+          ...(report.isAnonymous && report.reporter
+            ? [{ key: "anon", label: "การเปิดเผย", children: <Tag>ไม่เปิดเผยต่อคณะกรรมการ</Tag> }]
+            : []),
+        ]}
+      />
+      <div className="mt-4 rounded-lg bg-page p-4 text-sm leading-relaxed whitespace-pre-wrap text-ink">{report.description}</div>
+      {report.immediateAction && (
+        <div className="mt-3">
+          <div className="mb-1 text-xs text-ink-muted">การช่วยเหลือหรือแก้ไขที่ทำแล้ว</div>
+          <div className="rounded-lg bg-mint p-4 text-sm leading-relaxed whitespace-pre-wrap text-ink">{report.immediateAction}</div>
+        </div>
+      )}
+    </>
+  );
+}
+
+function FileList({ files }: { files: ReportDetail["attachments"] }) {
+  if (!files.length) return null;
+  return (
+    <ul className="m-0 mt-3 flex list-none flex-col gap-1 p-0 text-sm">
+      {files.map((a) => (
+        <li key={a.id} className="flex items-center gap-2">
+          <Paperclip size={14} className="shrink-0 text-primary" />
+          <a href={`/api/attachments/${a.id}`} target="_blank" rel="noreferrer" className="truncate">
+            {a.fileName}
+          </a>
+          <span className="text-xs text-ink-muted">{fmtSize(a.size)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Empty2({ children }: { children: React.ReactNode }) {
+  return <div className="py-6 text-center text-sm text-ink-muted">{children}</div>;
+}
+
+function StepView(props: {
+  report: ReportDetail;
+  actions: ReturnType<typeof availableTransitions>;
+  screener: boolean;
+  canEdit: boolean;
+  register: RegisterRow[];
+  categories: Option[];
+  departments: Option[];
+  settings: RiskSettings;
+  extras: DetailExtras;
+}) {
+  const { report, canEdit, extras } = props;
+  const referred = !!report.referral;
+  const current = currentStep(report.status, referred);
+  const [step, setStep] = useState(current);
+  const titles = referred ? REFERRAL_STEPS : MAIN_STEPS;
+  const isCurrent = step === current && report.status !== "CLOSED";
+  const filesOf = (stage: string) => report.attachments.filter((a) => a.stage === stage);
+  const initial = report.assessments.find((a) => a.stage === "INITIAL");
+  const residual = report.assessments.filter((a) => a.stage === "RESIDUAL").at(-1);
+  const lastAction = report.actions.at(-1);
+  const fileItems = (stage: string) => filesOf(stage).map((a) => ({ id: a.id, fileName: a.fileName }));
+
+  // ฟอร์มของขั้นปัจจุบัน (คัดกรอง / บันทึกผล / ปิดส่งต่อ / ลิงก์วาระ)
+  const nextStep = <NextStep {...props} />;
+
+  let body: React.ReactNode;
+  let edit: React.ReactNode = null;
+
+  if (step === 0) {
+    body = (
+      <>
+        <ReportInfo report={report} />
+        <FileList files={filesOf("SUBMITTED")} />
+      </>
+    );
+    if (canEdit) {
+      edit = (
+        <EditReportInfo
+          report={report}
+          // หมวดที่ถูกปิดใช้งานภายหลังยังต้องแสดงในเรื่องที่ใช้อยู่
+          categories={
+            props.categories.some((c) => c.id === report.categoryId)
+              ? props.categories
+              : [...props.categories, { id: report.categoryId, name: `${report.category.name} (ปิดใช้งาน)` }]
+          } lookups={extras.lookups ?? emptyLookups()} attachments={fileItems("SUBMITTED")} accept={extras.accept} />
+      );
+    }
+  } else if (referred && step === 1) {
+    const r = report.referral!;
+    body = (
+      <>
+        <Descriptions
+          column={{ xs: 1, md: 2 }}
+          size="small"
+          items={[
+            { key: "org", label: "หน่วยงานภายนอก", children: r.organization },
+            { key: "no", label: "เลขที่หนังสือ", children: r.letterNo || "—" },
+            { key: "sent", label: "วันที่ส่ง", children: fmtDate(r.sentAt) },
+            { key: "resp", label: "วันที่ตอบกลับ", children: r.respondedAt ? fmtDate(r.respondedAt) : "ยังไม่ตอบกลับ" },
+            ...(r.outcome ? [{ key: "out", label: "ผลจากภายนอก", children: r.outcome }] : []),
+          ]}
+        />
+        {isCurrent && <div className="mt-4 border-t border-line pt-4">{nextStep}</div>}
+      </>
+    );
+    if (canEdit) edit = <EditReferral reportId={report.id} referral={r} />;
+  } else if (step === 1) {
+    if (isCurrent) {
+      body = nextStep;
+    } else {
+      body = (
+        <Descriptions
+          column={{ xs: 1, md: 2 }}
+          size="small"
+          items={[
+            {
+              key: "risk",
+              label: "ทะเบียน",
+              children: report.risk ? (
+                <Link href={`/risk-register/${report.risk.id}`}>
+                  {report.risk.code} · {report.risk.title}
+                </Link>
+              ) : (
+                "—"
+              ),
+            },
+            {
+              key: "init",
+              label: "ประเมินเบื้องต้น",
+              children: initial ? (
+                <span>
+                  {initial.likelihood} × {initial.impact} = <RiskBadge score={initial.score} />
+                </span>
+              ) : (
+                "—"
+              ),
+            },
+            { key: "dept", label: "หน่วยงาน", children: report.department?.name ?? "—" },
+            { key: "due", label: "กำหนดเสร็จ", children: report.dueDate ? fmtDate(report.dueDate) : "—" },
+            { key: "note", label: "หมายเหตุคัดกรอง", children: report.screeningNote || "—" },
+          ]}
+        />
+      );
+      if (canEdit) {
+        edit = (
+          <EditScreening
+            reportId={report.id}
+            register={props.register}
+            departments={props.departments}
+            initial={{
+              riskId: report.riskId,
+              likelihood: initial?.likelihood,
+              impact: initial?.impact,
+              departmentId: report.departmentId,
+              dueDate: report.dueDate,
+              screeningNote: report.screeningNote,
+            }}
+          />
+        );
+      }
+    }
+  } else if (step === 2 && !referred) {
+    if (isCurrent) {
+      body = nextStep;
+    } else if (lastAction && residual) {
+      body = (
+        <>
+          <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+            <StatusBadge tone={lastAction.outcome === "RESOLVED" ? "success" : "error"}>
+              {lastAction.outcome === "RESOLVED" ? "ยุติปัญหาได้" : "ยุติปัญหาไม่ได้"}
+            </StatusBadge>
+            ประเมินหลังแก้ไข {residual.likelihood} × {residual.impact} = <RiskBadge score={residual.score} />
+            <span className="text-ink-muted">· {residual.needsCommittee ? "ส่งเข้าคณะกรรมการ" : "ปิดเรื่องโดยไม่เข้ากรรมการ"}</span>
+          </div>
+          {lastAction.rootCause && (
+            <div className="mb-2 text-sm">
+              <div className="text-xs text-ink-muted">สาเหตุ</div>
+              <div className="whitespace-pre-wrap">{lastAction.rootCause}</div>
+            </div>
+          )}
+          <div className="text-sm">
+            <div className="text-xs text-ink-muted">การแก้ไขที่หน่วยงานดำเนินการ</div>
+            <div className="whitespace-pre-wrap">{lastAction.actionTaken}</div>
+          </div>
+          {residual.decisionReason && <div className="mt-2 text-xs text-ink-muted">เหตุผลที่ต่างจากระบบเสนอ: {residual.decisionReason}</div>}
+          <div className="mt-2 text-xs text-ink-muted">
+            บันทึกโดย {lastAction.createdBy.name} · {fmtDateTime(lastAction.createdAt)}
+          </div>
+          <FileList files={filesOf("IN_PROGRESS")} />
+        </>
+      );
+      if (canEdit) {
+        edit = (
+          <EditResult
+            reportId={report.id}
+            accept={extras.accept}
+            attachments={fileItems("IN_PROGRESS")}
+            initial={{
+              rootCause: lastAction.rootCause,
+              actionTaken: lastAction.actionTaken,
+              outcome: lastAction.outcome,
+              likelihood: residual.likelihood,
+              impact: residual.impact,
+            }}
+          />
+        );
+      }
+    } else {
+      body = <Empty2>ไม่มีข้อมูลการแก้ไข</Empty2>;
+    }
+  } else if (step === 3 && !referred) {
+    body = (
+      <>
+        {report.status === "COMMITTEE_REVIEW" && nextStep}
+        {report.decisions.length === 0 && report.status !== "COMMITTEE_REVIEW" && <Empty2>เรื่องนี้ไม่ได้เข้าคณะกรรมการ</Empty2>}
+        <ul className="m-0 flex list-none flex-col gap-3 p-0">
+          {report.decisions.map((d) => (
+            <li key={d.id} className="rounded-lg border border-line p-4 text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Link href={`/committee/meetings/${d.meeting.id}`} className="font-medium">
+                  การประชุมครั้งที่ {d.meeting.meetingNo} · {fmtDate(d.meeting.meetingDate)}
+                </Link>
+                {canEdit && <EditDecision decisionId={d.id} summary={d.summary} />}
+              </div>
+              <p className="m-0 mt-1 whitespace-pre-wrap text-ink">{d.summary}</p>
+            </li>
+          ))}
+        </ul>
+      </>
+    );
+  } else {
+    // ปิดเรื่อง
+    body = (
+      <Descriptions
+        column={1}
+        size="small"
+        items={[
+          { key: "at", label: "ปิดเมื่อ", children: report.closedAt ? fmtDateTime(report.closedAt) : "—" },
+          { key: "sum", label: "สรุปผล", children: <span className="whitespace-pre-wrap">{report.closingSummary || "—"}</span> },
+        ]}
+      />
+    );
+    if (canEdit && report.status === "CLOSED") edit = <EditClosing reportId={report.id} closingSummary={report.closingSummary ?? ""} />;
+  }
+
+  return (
+    <Card>
+      <FlowSteps status={report.status} referred={referred} selected={step} onSelect={setStep} />
+      <div className="mt-5 border-t border-line pt-4">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h3 className="m-0 text-base font-semibold text-green-dark">
+            {titles[step]}
+            {isCurrent ? <span className="ml-2 text-xs font-normal text-primary">ขั้นปัจจุบัน</span> : null}
+            {step !== current && <span className="ml-2 text-xs font-normal text-ink-muted">ดูย้อนหลัง · คลิกขั้นอื่นบนแถบด้านบนเพื่อสลับ</span>}
+          </h3>
+          {edit}
+        </div>
+        {body}
+      </div>
+    </Card>
   );
 }

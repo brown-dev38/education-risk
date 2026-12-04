@@ -28,10 +28,17 @@ export default function RiskFormModal({
   open: boolean;
   onClose: () => void;
   initial?: RegisterRow;
-  categories: Option[];
+  categories: (Option & { departmentId?: number | null })[];
   departments: Option[];
 }) {
   const [form] = Form.useForm<RiskInput>();
+  // เลือกหมวดแล้ว เติมหน่วยงานเจ้าของตามหมวด ถ้ายังไม่ได้เลือก
+  const onCategoryChange = (id: number) => {
+    const dept = categories.find((c) => c.id === id)?.departmentId;
+    if (dept != null && departments.some((d) => d.id === dept) && !form.getFieldValue("ownerDepartmentId")) {
+      form.setFieldValue("ownerDepartmentId", dept);
+    }
+  };
   const router = useRouter();
   const [saving, setSaving] = useState(false);
   const likelihood = Form.useWatch("likelihood", form);
@@ -93,7 +100,7 @@ export default function RiskFormModal({
         <Row gutter={16}>
           <Col xs={24} md={12}>
             <Form.Item name="categoryId" label="หมวดหมู่" rules={[{ required: true, message: "กรุณาเลือก" }]}>
-              <Select options={categories.map((c) => ({ value: c.id, label: c.name }))} />
+              <Select options={categories.map((c) => ({ value: c.id, label: c.name }))} onChange={onCategoryChange} />
             </Form.Item>
           </Col>
           <Col xs={24} md={12}>

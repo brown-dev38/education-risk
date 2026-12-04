@@ -2,6 +2,7 @@ import "server-only";
 import type { Prisma } from "@/lib/generated/prisma/client";
 import { canSeeReporter, reportScope, seesAllReports } from "@/lib/access";
 import type { CurrentUser } from "@/lib/auth";
+import { getLookupOptions } from "@/lib/lookups-server";
 import { prisma } from "@/lib/prisma";
 import { getRiskSettings } from "@/lib/settings";
 import type { ReportStatus } from "@/lib/workflow";
@@ -91,6 +92,7 @@ export async function getReportDetail(user: CurrentUser, id: number) {
     include: {
       category: true,
       department: true,
+      yearLevels: { select: { id: true, name: true, sortOrder: true }, orderBy: { sortOrder: "asc" } },
       reporter: { select: { id: true, name: true, email: true } },
       risk: { include: { ownerDepartment: true } },
       referral: true,
@@ -143,15 +145,20 @@ export async function getReportDetail(user: CurrentUser, id: number) {
 export type ReportDetail = NonNullable<Awaited<ReturnType<typeof getReportDetail>>>;
 
 export async function getFormOptions() {
-  const [categories, departments] = await Promise.all([
-    prisma.riskCategory.findMany({ where: { active: true }, orderBy: { id: "asc" }, select: { id: true, name: true } }),
+  const [categories, departments, lookups] = await Promise.all([
+    prisma.riskCategory.findMany({
+      where: { active: true },
+      orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
+      select: { id: true, name: true, departmentId: true },
+    }),
     prisma.department.findMany({
       where: { active: true },
-      orderBy: { name: "asc" },
+      orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
       select: { id: true, name: true },
     }),
+    getLookupOptions(),
   ]);
-  return { categories, departments };
+  return { categories, departments, lookups };
 }
 
 export type RegisterRow = {
@@ -249,16 +256,27 @@ export async function listCommitteeBoard() {
 export async function listMeetings() {
   const meetings = await prisma.committeeMeeting.findMany({
     orderBy: { meetingDate: "desc" },
-    include: { _count: { select: { agenda: true, decisions: true } } },
+    include: {
+      _count: { select: { agenda: true, decisions: true } },
+      agenda: {
+        orderBy: { order: "asc" },
+        select: { report: { select: { id: true, code: true, title: true, isUrgent: true } } },
+      },
+      decisions: { select: { reportId: true } },
+    },
     take: 100,
   });
-  return meetings.map((m) => ({
-    id: m.id,
-    meetingNo: m.meetingNo,
-    meetingDate: m.meetingDate.toISOString(),
-    agendaCount: m._count.agenda,
-    decisionCount: m._count.decisions,
-  }));
+  return meetings.map((m) => {
+    const decided = new Set(m.decisions.map((d) => d.reportId));
+    return {
+      id: m.id,
+      meetingNo: m.meetingNo,
+      meetingDate: m.meetingDate.toISOString(),
+      agendaCount: m._count.agenda,
+      decisionCount: m._count.decisions,
+      reports: m.agenda.map((a) => ({ ...a.report, decided: decided.has(a.report.id) })),
+    };
+  });
 }
 
 export type MeetingRow = Awaited<ReturnType<typeof listMeetings>>[number];
@@ -313,17 +331,32 @@ export type MeetingDetail = NonNullable<Awaited<ReturnType<typeof getMeetingDeta
 
 /* ---------------- แดชบอร์ด ---------------- */
 
-export async function getDashboard(user: CurrentUser) {
+export type MatrixView = "open" | "all" | "register";
+export const MATRIX_VIEWS: MatrixView[] = ["open", "all", "register"];
+
+/** ช่วงวันที่เกิดเหตุของปี พ.ศ. (เวลาไทย) */
+function yearRange(beYear: number) {
+  const ce = beYear - 543;
+  return { gte: new Date(`${ce}-01-01T00:00:00+07:00`), lt: new Date(`${ce + 1}-01-01T00:00:00+07:00`) };
+}
+
+export async function getDashboard(user: CurrentUser, opts: { view?: MatrixView; year?: number | null } = {}) {
   // ตัวเลขภาพรวมทุกคนเห็นทั้งระบบ; รายชื่อเรื่อง (เร่งด่วน เกินกำหนด ทะเบียน) เฉพาะ ADMIN/SECRETARY/COMMITTEE
   const staff = seesAllReports(user);
+  // มุมมองทะเบียนเฉพาะผู้ที่เห็นทะเบียน
+  const view: MatrixView = opts.view === "register" && !staff ? "open" : (opts.view ?? "open");
+  const year = opts.year ?? null;
+  // ปีที่เลือกกรองเฉพาะตัวเลขสรุปและ matrix; รายการงาน (เร่งด่วน เกินกำหนด ล่าสุด) ไม่กรอง
+  const period: Prisma.RiskReportWhereInput = year ? { occurredAt: yearRange(year) } : {};
   const open: Prisma.RiskReportWhereInput = { status: { not: "CLOSED" } };
+  const matrixWhere: Prisma.RiskReportWhereInput = view === "all" ? period : { AND: [period, open] };
   const now = new Date();
   const none = Promise.resolve([] as never[]);
 
-  const [byStatus, openAssessed, urgent, overdue, recent, register] = await Promise.all([
-    prisma.riskReport.groupBy({ by: ["status"], _count: true }),
+  const [byStatus, assessed, urgent, overdue, recent, register, range, registerMatrix] = await Promise.all([
+    prisma.riskReport.groupBy({ by: ["status"], where: period, _count: true }),
     prisma.riskReport.findMany({
-      where: open,
+      where: matrixWhere,
       select: { assessments: { orderBy: { createdAt: "desc" }, take: 1, select: { likelihood: true, impact: true } } },
     }),
     staff
@@ -338,13 +371,17 @@ export async function getDashboard(user: CurrentUser) {
       : none,
     prisma.riskReport.findMany({ where: reportScope(user), select: listSelect, orderBy: listOrder, take: 8 }),
     staff ? listRegister({ activeOnly: true }) : null,
+    prisma.riskReport.aggregate({ _min: { occurredAt: true }, _max: { occurredAt: true } }),
+    view === "register"
+      ? prisma.riskRegister.findMany({ where: { status: { not: "RETIRED" } }, select: { currentLikelihood: true, currentImpact: true } })
+      : Promise.resolve([]),
   ]);
 
   const statusCounts = Object.fromEntries(byStatus.map((s) => [s.status, s._count])) as Partial<Record<ReportStatus, number>>;
 
   const cell = new Map<string, number>();
   let unassessed = 0;
-  for (const r of openAssessed) {
+  for (const r of assessed) {
     const a = r.assessments[0];
     if (!a) {
       unassessed++;
@@ -353,7 +390,22 @@ export async function getDashboard(user: CurrentUser) {
     const k = `${a.likelihood}-${a.impact}`;
     cell.set(k, (cell.get(k) ?? 0) + 1);
   }
+  if (view === "register") {
+    cell.clear();
+    unassessed = 0;
+    for (const r of registerMatrix) {
+      const k = `${r.currentLikelihood}-${r.currentImpact}`;
+      cell.set(k, (cell.get(k) ?? 0) + 1);
+    }
+  }
   const matrix = [...cell].map(([k, n]) => [...k.split("-").map(Number), n] as [number, number, number]);
+
+  // ปี พ.ศ. ที่มีข้อมูล (ใหม่ → เก่า) ตามเวลาไทย
+  const beYear = (d: Date) => new Date(d.getTime() + 7 * 3600_000).getUTCFullYear() + 543;
+  const years: number[] = [];
+  if (range._min.occurredAt && range._max.occurredAt) {
+    for (let y = beYear(range._max.occurredAt); y >= beYear(range._min.occurredAt); y--) years.push(y);
+  }
 
   const topRecurring = register
     ? register.rows
@@ -364,6 +416,10 @@ export async function getDashboard(user: CurrentUser) {
 
   return {
     staff,
+    view,
+    year,
+    years,
+    matrixUnit: view === "register" ? "รายการ" : "เรื่อง",
     statusCounts,
     matrix,
     unassessed,

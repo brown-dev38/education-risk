@@ -20,7 +20,9 @@ export default function LoginPage() {
           </div>
         </div>
         <div>
-          <h1 className="m-0 text-4xl font-bold text-white">Education Risk</h1>
+          <h1 className="m-0 text-4xl font-bold text-white">
+            Education <span className="text-brand-red-light">Risk</span>
+          </h1>
           <p className="mt-2 mb-8 text-lg">ระบบความเสี่ยงด้านการศึกษา</p>
           <ol className="m-0 flex list-none flex-col gap-3 p-0 text-sm">
             {["ผู้พบเหตุรายงาน", "เลขานุการคัดกรองและส่งหน่วยงาน", "หน่วยงานแก้ไข เลขานุการบันทึกผลและประเมิน", "เรื่องสูงหรือซ้ำบ่อย นำเข้าคณะกรรมการ"].map(
@@ -44,7 +46,9 @@ export default function LoginPage() {
             <span className="mb-3 flex h-16 w-16 items-center justify-center rounded-full bg-white shadow-sm">
               <Image src="/logo.png" alt="" width={50} height={50} />
             </span>
-            <div className="text-2xl font-bold text-green-dark">Education Risk</div>
+            <div className="text-2xl font-bold text-green-dark">
+              Education <span className="text-brand-red">Risk</span>
+            </div>
             <div className="text-sm text-ink-muted">ระบบความเสี่ยงด้านการศึกษา</div>
           </div>
           <div className="rounded-2xl border border-line bg-white p-8 shadow-sm">

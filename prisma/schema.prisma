@@ -79,21 +79,51 @@ model UserRole {
   @@id([userId, role])
 }
 
+/// ข้อมูลพื้นฐานที่ผู้ดูแลระบบตั้งค่าได้ ใช้เป็นตัวเลือกในแบบฟอร์มรายงาน
+enum LookupKind {
+  PROGRAM // หลักสูตร
+  SITE // หน่วยงานหรือแหล่งฝึก (ที่เกิดเหตุ)
+  YEAR_LEVEL // ชั้นปี
+  COURSE // รายวิชาหรือกิจกรรม
+  WITNESS // ผู้พบเห็นเหตุการณ์
+}
+
+model LookupOption {
+  id        Int        @id @default(autoincrement())
+  kind      LookupKind
+  name      String
+  sortOrder Int        @default(0)
+  active    Boolean    @default(true)
+
+  /// เฉพาะ kind = YEAR_LEVEL (เลือกได้หลายชั้นปีต่อเรื่อง)
+  yearLevelReports RiskReport[] @relation("ReportYearLevels")
+
+  @@unique([kind, name])
+  @@index([kind, sortOrder])
+}
+
+/// หน่วยงานรับผิดชอบ: เลขานุการมอบหมายให้แก้ไข, เจ้าของรายการทะเบียน, สังกัดของผู้ใช้
 model Department {
-  id     Int     @id @default(autoincrement())
-  code   String  @unique
-  name   String
-  active Boolean @default(true)
+  id        Int     @id @default(autoincrement())
+  code      String  @unique
+  name      String  @unique
+  sortOrder Int     @default(0)
+  active    Boolean @default(true)
 
   users      User[]
   reports    RiskReport[]
   ownedRisks RiskRegister[]
+  categories RiskCategory[]
 }
 
 model RiskCategory {
-  id     Int     @id @default(autoincrement())
-  name   String
-  active Boolean @default(true)
+  id           Int         @id @default(autoincrement())
+  name         String      @unique
+  sortOrder    Int         @default(0)
+  active       Boolean     @default(true)
+  /// หน่วยงานรับผิดชอบตั้งต้นของหมวดนี้ ระบบเติมให้ตอนคัดกรอง (เลขานุการเปลี่ยนได้)
+  departmentId Int?
+  department   Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
 
   reports RiskReport[]
   risks   RiskRegister[]
@@ -125,31 +155,41 @@ model RiskRegister {
 }
 
 model RiskReport {
-  id             Int           @id @default(autoincrement())
-  code           String        @unique // ER-2569-0001
-  title          String
-  description    String        @db.Text
-  categoryId     Int
-  category       RiskCategory  @relation(fields: [categoryId], references: [id])
-  occurredAt     DateTime
-  location       String?
-  isUrgent       Boolean       @default(false)
-  urgentAckAt    DateTime? // เวลาที่ผู้รับผิดชอบรับทราบเหตุเร่งด่วน
-  isAnonymous    Boolean       @default(false)
-  status         ReportStatus  @default(SUBMITTED)
-  reporterId     Int
-  reporter       User          @relation("Reporter", fields: [reporterId], references: [id])
-  riskId         Int?
-  risk           RiskRegister? @relation(fields: [riskId], references: [id])
-  committeeWatch Boolean       @default(false)
-  departmentId   Int?
-  department     Department?   @relation(fields: [departmentId], references: [id])
-  dueDate        DateTime?
-  screeningNote  String?       @db.Text
-  closingSummary String?       @db.Text
-  closedAt       DateTime?
-  createdAt      DateTime      @default(now())
-  updatedAt      DateTime      @updatedAt
+  id               Int            @id @default(autoincrement())
+  code             String         @unique // ER-2569-0001
+  title            String
+  description      String         @db.Text
+  categoryId       Int
+  category         RiskCategory   @relation(fields: [categoryId], references: [id])
+  occurredAt       DateTime
+  location         String?
+  // ข้อมูลประกอบ (ไม่บังคับ) เลือกจากรายการตั้งค่า หรือพิมพ์เอง จึงเก็บเป็นข้อความ
+  program          String?
+  site             String? // หน่วยงานหรือแหล่งฝึกที่เกิดเหตุ
+  course           String? // รายวิชาหรือกิจกรรม
+  witness          String? // ผู้พบเห็นเหตุการณ์
+  yearLevels       LookupOption[] @relation("ReportYearLevels")
+  /// ความรุนแรงของผลกระทบตามที่ผู้รายงานประเมิน (1–5) เรื่องเก่าเป็น null
+  reportedSeverity Int?
+  /// การช่วยเหลือหรือแก้ไขที่ทำไปแล้วตอนรายงาน
+  immediateAction  String?        @db.Text
+  isUrgent         Boolean        @default(false)
+  urgentAckAt      DateTime? // เวลาที่ผู้รับผิดชอบรับทราบเหตุเร่งด่วน
+  isAnonymous      Boolean        @default(false)
+  status           ReportStatus   @default(SUBMITTED)
+  reporterId       Int
+  reporter         User           @relation("Reporter", fields: [reporterId], references: [id])
+  riskId           Int?
+  risk             RiskRegister?  @relation(fields: [riskId], references: [id])
+  committeeWatch   Boolean        @default(false)
+  departmentId     Int?
+  department       Department?    @relation(fields: [departmentId], references: [id])
+  dueDate          DateTime?
+  screeningNote    String?        @db.Text
+  closingSummary   String?        @db.Text
+  closedAt         DateTime?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
 
   actions       ActionReport[]
   assessments   RiskAssessment[]

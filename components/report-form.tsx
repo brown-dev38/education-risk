@@ -8,6 +8,9 @@ import { useState } from "react";
 import toast from "react-hot-toast";
 import dayjs, { type Dayjs } from "dayjs";
 import { submitReport } from "@/actions/reports";
+import LookupFields from "@/components/reports/lookup-fields";
+import RiskScalePicker from "@/components/risk-scale-picker";
+import { appendDetails, type LookupOptions, type ReportDetailValues } from "@/lib/lookups";
 
 type FormValues = {
   title: string;
@@ -17,16 +20,20 @@ type FormValues = {
   description: string;
   isUrgent: boolean;
   isAnonymous: boolean;
-};
+  reportedSeverity: number;
+  immediateAction?: string;
+} & ReportDetailValues;
 
 const MAX_MB = 10;
 
 export default function ReportForm({
   categories,
+  lookups,
   accept,
   maxFiles,
 }: {
   categories: { id: number; name: string }[];
+  lookups: LookupOptions;
   accept: string;
   maxFiles: number;
 }) {
@@ -42,6 +49,9 @@ export default function ReportForm({
     fd.set("categoryId", String(v.categoryId));
     fd.set("occurredAt", v.occurredAt.toISOString());
     fd.set("location", v.location ?? "");
+    fd.set("reportedSeverity", String(v.reportedSeverity));
+    fd.set("immediateAction", v.immediateAction ?? "");
+    appendDetails(fd, v);
     fd.set("description", v.description);
     fd.set("isUrgent", String(!!v.isUrgent));
     fd.set("isAnonymous", String(!!v.isAnonymous));
@@ -113,8 +123,10 @@ export default function ReportForm({
                 </Col>
               </Row>
 
-              <Form.Item name="location" label="สถานที่ / รายวิชา / ชั้นปี">
-                <Input placeholder="เช่น หอผู้ป่วยศัลยกรรมชาย, รายวิชา 361xxx, ชั้นปีที่ 4" />
+              <LookupFields lookups={lookups} />
+
+              <Form.Item name="location" label="สถานที่เพิ่มเติม">
+                <Input placeholder="เช่น ห้องเรียน 2, หอผู้ป่วยศัลยกรรมชาย เตียง 5" maxLength={300} />
               </Form.Item>
 
               <Form.Item
@@ -126,7 +138,25 @@ export default function ReportForm({
                   rows={6}
                   showCount
                   maxLength={3000}
-                  placeholder="เกิดอะไรขึ้น ใครได้รับผลกระทบ และได้ดำเนินการอะไรไปแล้วบ้าง"
+                  placeholder="เกิดอะไรขึ้น ใครได้รับผลกระทบ อย่างไร"
+                />
+              </Form.Item>
+
+              <Form.Item
+                name="reportedSeverity"
+                label="ความรุนแรงของผลกระทบเบื้องต้น"
+                rules={[{ required: true, message: "กรุณาประเมินความรุนแรง 1–5" }]}
+                extra="ประเมินตามที่เห็น เลขานุการจะทบทวนอีกครั้งตอนคัดกรอง"
+              >
+                <RiskScalePicker kind="impact" />
+              </Form.Item>
+
+              <Form.Item name="immediateAction" label="การช่วยเหลือหรือแก้ไขที่ทำแล้ว">
+                <Input.TextArea
+                  rows={3}
+                  showCount
+                  maxLength={3000}
+                  placeholder="เช่น ปฐมพยาบาลและส่งห้องฉุกเฉิน, แจ้งอาจารย์ผู้ควบคุม, ปรับตารางสอบชั่วคราว"
                 />
               </Form.Item>
 
@@ -187,7 +217,7 @@ export default function ReportForm({
         </Col>
 
         <Col xs={24} lg={8}>
-          <div className="flex flex-col gap-5 lg:sticky lg:top-[88px]">
+          <div className="flex flex-col gap-5 lg:sticky lg:top-[104px]">
             <Card title="หลังส่งรายงาน">
               <Steps
                 orientation="vertical"
@@ -196,7 +226,7 @@ export default function ReportForm({
                 items={[
                   { title: "เลขานุการคัดกรอง", content: "ประเมินเบื้องต้นและส่งให้หน่วยงานที่เกี่ยวข้อง" },
                   { title: "หน่วยงานแก้ไข", content: "ดำเนินการแก้ไขพร้อมรายงานผล" },
-                  { title: "ประเมิน Risk Matrix", content: "คะแนนสูง (≥ 10) เกิดซ้ำบ่อย หรือยุติไม่ได้ จะนำเข้าที่ประชุมคณะกรรมการ" },
+                  { title: "ประเมิน Risk Matrix", content: "ความเสี่ยงสูง เกิดซ้ำบ่อย หรือยุติไม่ได้ จะนำเข้าที่ประชุมคณะกรรมการ" },
                   { title: "แจ้งผลและปิดเรื่อง", content: "คุณจะได้รับแจ้งผลเมื่อปิดเรื่อง" },
                 ]}
               />

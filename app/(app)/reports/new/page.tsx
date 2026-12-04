@@ -8,6 +8,6 @@ export const metadata: Metadata = { title: "รายงานเหตุกา
 
 export default async function NewReportPage() {
   await getCurrentUser();
-  const { categories } = await getFormOptions();
-  return <ReportForm categories={categories} accept={ACCEPT_ATTR} maxFiles={MAX_FILES} />;
+  const { categories, lookups } = await getFormOptions();
+  return <ReportForm categories={categories} lookups={lookups} accept={ACCEPT_ATTR} maxFiles={MAX_FILES} />;
 }

@@ -6,6 +6,7 @@ import {
   Gavel,
   Inbox,
   LayoutDashboard,
+  SlidersHorizontal,
   Users,
 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -39,6 +40,7 @@ export const navGroups: NavGroup[] = [
     title: "ผู้ดูแลระบบ",
     items: [
       { href: "/admin/users", label: "ผู้ใช้งาน", icon: icon(Users), roles: ["ADMIN"] },
+      { href: "/admin/options", label: "ตั้งค่าข้อมูลพื้นฐาน", icon: icon(SlidersHorizontal), roles: ["ADMIN"] },
     ],
   },
 ];

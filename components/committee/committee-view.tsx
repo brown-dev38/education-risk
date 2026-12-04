@@ -37,12 +37,32 @@ export default function CommitteeView({
         </Link>
       ),
     },
-    { title: "วันที่ประชุม", dataIndex: "meetingDate", width: 200, render: (d: string) => fmtDateTime(d) },
-    { title: "วาระ", dataIndex: "agendaCount", width: 100, render: (n: number) => `${n} เรื่อง` },
+    { title: "วันที่ประชุม", dataIndex: "meetingDate", width: 190, render: (d: string) => fmtDateTime(d) },
+    {
+      title: "เรื่องในวาระ",
+      key: "reports",
+      render: (_, m) =>
+        m.reports.length ? (
+          <ol className="m-0 flex list-decimal flex-col gap-1 pl-5">
+            {m.reports.map((r) => (
+              <li key={r.id}>
+                <Link href={`/reports/${r.id}`} className="whitespace-nowrap">
+                  {r.code}
+                </Link>{" "}
+                <span className="text-ink">{r.title}</span>
+                {r.isUrgent && <Siren size={13} className="ml-1 inline align-[-2px] text-error-text" />}
+                {r.decided && <span className="ml-1.5 text-xs text-[#2c6b3c]">· มีมติแล้ว</span>}
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <span className="text-ink-muted">ยังไม่มีเรื่องในวาระ</span>
+        ),
+    },
     {
       title: "บันทึกมติแล้ว",
       key: "done",
-      width: 140,
+      width: 120,
       render: (_, m) => (
         <span className={m.decisionCount < m.agendaCount ? "text-[#8a5a12]" : "text-[#2c6b3c]"}>
           {m.decisionCount}/{m.agendaCount}
@@ -63,7 +83,16 @@ export default function CommitteeView({
         </span>
       ),
     },
-    { title: "เรื่อง", dataIndex: "title", ellipsis: true },
+    {
+      title: "เรื่อง",
+      dataIndex: "title",
+      render: (t: string, r) => (
+        <div>
+          <div className="text-ink">{t}</div>
+          <div className="text-xs text-ink-muted">{r.category}</div>
+        </div>
+      ),
+    },
     { title: "หน่วยงาน", dataIndex: "department", width: 190, ellipsis: true },
     { title: "ระดับ", dataIndex: "score", width: 120, render: (s: number | null) => <RiskBadge score={s} /> },
     {
@@ -116,6 +145,7 @@ export default function CommitteeView({
           columns={meetingCols}
           dataSource={meetings}
           pagination={meetings.length > 10 ? { pageSize: 10 } : false}
+          scroll={{ x: 850 }}
           locale={{ emptyText: "ยังไม่มีการประชุม" }}
         />
       </Card>

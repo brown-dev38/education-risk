@@ -48,7 +48,7 @@ export async function recordResult(formData: FormData): Promise<ActionResult<{ c
         asOf: new Date(),
         windowDays: settings.recurrenceWindowDays,
       });
-      const triggers = committeeTriggers({ score, recurrenceCount, outcome }, settings);
+      const triggers = committeeTriggers({ score, likelihood, impact, recurrenceCount, outcome }, settings);
       const suggested = triggers.length > 0;
       if (toCommittee !== suggested && !reason) {
         throw new WorkflowError(

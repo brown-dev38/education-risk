@@ -1,13 +1,14 @@
 "use client";
 
-import { Alert, Button, Card, Col, Empty, Row, Tooltip } from "antd";
+import { Alert, Button, Card, Col, Empty, Row, Segmented, Select, Tooltip } from "antd";
 import { AlertTriangle, CheckCircle2, Clock, FolderOpen, Gavel, Repeat, Siren } from "lucide-react";
 import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import PageHeader from "@/components/page-header";
 import ReportTable from "@/components/reports/report-table";
 import RiskBadge from "@/components/risk-badge";
 import { STATUS_META, type ReportStatus } from "@/lib/constants";
-import type { DashboardData } from "@/lib/queries";
+import type { DashboardData, MatrixView } from "@/lib/queries";
 import RiskMatrix from "./risk-matrix";
 
 // ลำดับขั้นตาม flowchart
@@ -18,8 +19,25 @@ const PIPELINE: { label: string; statuses: ReportStatus[] }[] = [
   { label: "ส่งต่อภายนอก", statuses: ["EXTERNAL_REFERRAL"] },
 ];
 
+const VIEW_META: Record<MatrixView, { label: string; hint: string }> = {
+  open: { label: "ยังไม่ปิด", hint: "คะแนนล่าสุดของเรื่องที่ยังไม่ปิด — สิ่งที่ต้องจัดการตอนนี้" },
+  all: { label: "ทุกเรื่อง", hint: "รวมเรื่องที่ปิดแล้ว ใช้คะแนนล่าสุดของแต่ละเรื่อง (หลังแก้ไขถ้ามี)" },
+  register: { label: "ทะเบียน", hint: "ระดับปัจจุบันของรายการทะเบียนที่ใช้งาน (ไม่กรองตามปี)" },
+};
+
 export default function DashboardView({ data }: { data: DashboardData }) {
-  const scopeLabel = "ภาพรวมทั้งระบบ";
+  const router = useRouter();
+  const pathname = usePathname();
+  const params = useSearchParams();
+  const setParam = (key: string, value: string | null) => {
+    const next = new URLSearchParams(params);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    const qs = next.toString();
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+  };
+  const scopeLabel = data.year ? `ปี ${data.year} (ตามวันที่เกิดเหตุ)` : "ภาพรวมทั้งระบบ ทุกปี";
+  const views = (Object.keys(VIEW_META) as MatrixView[]).filter((v) => v !== "register" || data.staff);
   const count = (s: ReportStatus) => data.statusCounts[s] ?? 0;
   const total = Object.values(data.statusCounts).reduce((a, b) => a + (b ?? 0), 0);
   const closed = count("CLOSED");
@@ -31,7 +49,19 @@ export default function DashboardView({ data }: { data: DashboardData }) {
 
   return (
     <div className="mx-auto flex max-w-350 flex-col gap-5">
-      <PageHeader title="ภาพรวมความเสี่ยงด้านการศึกษา" description={`${scopeLabel} · หน่วยงานแก้ไขก่อน แล้วจึงพิจารณามาตรการป้องกันการเกิดซ้ำ`} />
+      <PageHeader
+        title="ภาพรวมความเสี่ยงด้านการศึกษา"
+        description={`${scopeLabel} · หน่วยงานแก้ไขก่อน แล้วจึงพิจารณามาตรการป้องกันการเกิดซ้ำ`}
+        extra={
+          <Select
+            aria-label="ช่วงเวลา"
+            value={data.year ?? "all"}
+            onChange={(v) => setParam("year", v === "all" ? null : String(v))}
+            className="w-40"
+            options={[{ value: "all", label: "ทุกปี" }, ...data.years.map((y) => ({ value: y, label: `ปี ${y}` }))]}
+          />
+        }
+      />
 
       {data.urgent.length > 0 && (
         <Alert
@@ -98,11 +128,23 @@ export default function DashboardView({ data }: { data: DashboardData }) {
         </Col>
         <Col xs={24} xl={10}>
           <Card
-            title="Risk Matrix ของเรื่องที่ยังไม่ปิด"
-            extra={data.unassessed > 0 && <span className="text-xs text-ink-muted">ยังไม่ประเมิน {data.unassessed} เรื่อง</span>}
+            title="Risk Matrix"
+            extra={
+              <Segmented
+                size="small"
+                value={data.view}
+                onChange={(v) => setParam("view", v === "open" ? null : String(v))}
+                options={views.map((v) => ({ value: v, label: VIEW_META[v].label }))}
+              />
+            }
             className="h-full"
           >
-            <RiskMatrix counts={data.matrix} />
+            <div className="-mt-1 mb-3 text-xs text-ink-muted">
+              {VIEW_META[data.view].hint}
+              {data.view !== "register" && data.year ? ` · ปี ${data.year}` : ""}
+              {data.unassessed > 0 && ` · ยังไม่ประเมิน ${data.unassessed} เรื่อง`}
+            </div>
+            <RiskMatrix counts={data.matrix} unit={data.matrixUnit} />
           </Card>
         </Col>
       </Row>

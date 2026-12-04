@@ -67,7 +67,7 @@ export function RecordResultForm({
   const [touchedDecision, setTouchedDecision] = useState(false);
 
   const score = likelihood && impact ? likelihood * impact : null;
-  const triggers = score != null && outcome ? committeeTriggers({ score, recurrenceCount: recurrenceNow, outcome }, settings) : [];
+  const triggers = score != null && outcome ? committeeTriggers({ score, likelihood, impact, recurrenceCount: recurrenceNow, outcome }, settings) : [];
   const suggested = score != null && outcome ? triggers.length > 0 : undefined;
   const overridden = suggested !== undefined && toCommittee !== undefined && toCommittee !== suggested;
 

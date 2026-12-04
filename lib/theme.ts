@@ -64,7 +64,8 @@ export const antdTheme: ThemeConfig = {
   components: {
     Layout: {
       headerBg: palette.card,
-      headerHeight: 64,
+      // ต้องเท่ากับความสูงหัว sidebar (h-20 ใน app-shell.tsx) ให้เส้นขอบล่างตรงกัน
+      headerHeight: 80,
       headerPadding: "0 20px",
       siderBg: palette.sidebarBg,
       bodyBg: palette.page,

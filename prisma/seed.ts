@@ -79,15 +79,15 @@ async function main() {
   const passwordHash = await bcrypt.hash(password, 10);
 
   const deptId = new Map<string, number>();
-  for (const d of DEPARTMENTS) {
-    const row = await prisma.department.upsert({ where: { code: d.code }, update: { name: d.name }, create: d });
+  for (const [i, d] of DEPARTMENTS.entries()) {
+    const row = await prisma.department.upsert({ where: { code: d.code }, update: { name: d.name }, create: { ...d, sortOrder: i + 1 } });
     deptId.set(d.code, row.id);
   }
 
   const catId = new Map<string, number>();
-  for (const name of CATEGORIES) {
+  for (const [i, name] of CATEGORIES.entries()) {
     const existing = await prisma.riskCategory.findFirst({ where: { name } });
-    const row = existing ?? (await prisma.riskCategory.create({ data: { name } }));
+    const row = existing ?? (await prisma.riskCategory.create({ data: { name, sortOrder: i + 1 } }));
     catId.set(name, row.id);
   }
 

@@ -2,11 +2,15 @@
 // ไฟล์นี้ไม่มี import เพื่อใช้ได้ทั้งฝั่ง server, client และ unit test
 
 export type RiskLevel = "LOW" | "MEDIUM" | "HIGH" | "EXTREME";
-export type CommitteeTrigger = "SCORE" | "RECURRENCE" | "UNRESOLVED";
+export type CommitteeTrigger = "SCORE" | "IMPACT" | "LIKELIHOOD" | "RECURRENCE" | "UNRESOLVED";
 
 export type RiskSettings = {
   /** คะแนนขั้นต่ำที่ต้องเข้าคณะกรรมการ (ค่าตั้งต้น 10 = ระดับสูงขึ้นไป) */
   committeeScore: number;
+  /** ระดับผลกระทบขั้นต่ำที่ต้องเข้าคณะกรรมการ (1–5) */
+  committeeImpact: number;
+  /** ระดับโอกาสเกิดขั้นต่ำที่ต้องเข้าคณะกรรมการ (1–5) */
+  committeeLikelihood: number;
   /** ช่วงเวลาย้อนหลังที่นับการเกิดซ้ำ (วัน) */
   recurrenceWindowDays: number;
   /** จำนวนครั้งที่ถือว่า "ซ้ำบ่อย" */
@@ -15,13 +19,26 @@ export type RiskSettings = {
 
 export const DEFAULT_RISK_SETTINGS: RiskSettings = {
   committeeScore: 10,
-  recurrenceWindowDays: 365,
+  committeeImpact: 4,
+  committeeLikelihood: 4,
+  recurrenceWindowDays: 90,
   recurrenceThreshold: 3,
+};
+
+/** ขอบเขตค่าที่ ADMIN ตั้งได้ */
+export const SETTING_LIMITS: Record<keyof RiskSettings, { min: number; max: number }> = {
+  committeeScore: { min: 1, max: 25 },
+  committeeImpact: { min: 1, max: 5 },
+  committeeLikelihood: { min: 1, max: 5 },
+  recurrenceWindowDays: { min: 7, max: 1095 },
+  recurrenceThreshold: { min: 2, max: 50 },
 };
 
 /** key ในตาราง Setting */
 export const SETTING_KEYS = {
   committeeScore: "risk.committeeScore",
+  committeeImpact: "risk.committeeImpact",
+  committeeLikelihood: "risk.committeeLikelihood",
   recurrenceWindowDays: "recurrence.windowDays",
   recurrenceThreshold: "recurrence.threshold",
 } as const satisfies Record<keyof RiskSettings, string>;
@@ -73,11 +90,19 @@ export function suggestLikelihood(count: number, windowDays: number): 1 | 2 | 3 
 
 /** เกณฑ์ข้อ 5.5 (OR) — คืนรายการเกณฑ์ที่เข้า ถ้าว่างแปลว่าไม่ต้องเข้าคณะกรรมการ */
 export function committeeTriggers(
-  input: { score: number; recurrenceCount: number; outcome?: "RESOLVED" | "UNRESOLVED" | null },
+  input: {
+    score: number;
+    likelihood?: number | null;
+    impact?: number | null;
+    recurrenceCount: number;
+    outcome?: "RESOLVED" | "UNRESOLVED" | null;
+  },
   settings: RiskSettings = DEFAULT_RISK_SETTINGS,
 ): CommitteeTrigger[] {
   const triggers: CommitteeTrigger[] = [];
   if (input.score >= settings.committeeScore) triggers.push("SCORE");
+  if (input.impact != null && input.impact >= settings.committeeImpact) triggers.push("IMPACT");
+  if (input.likelihood != null && input.likelihood >= settings.committeeLikelihood) triggers.push("LIKELIHOOD");
   if (input.recurrenceCount >= settings.recurrenceThreshold) triggers.push("RECURRENCE");
   if (input.outcome === "UNRESOLVED") triggers.push("UNRESOLVED");
   return triggers;
@@ -85,6 +110,8 @@ export function committeeTriggers(
 
 export const TRIGGER_LABEL: Record<CommitteeTrigger, string> = {
   SCORE: "คะแนนความเสี่ยงสูง",
+  IMPACT: "ผลกระทบสูง",
+  LIKELIHOOD: "โอกาสเกิดสูง",
   RECURRENCE: "เกิดซ้ำบ่อย",
   UNRESOLVED: "ยุติปัญหาไม่ได้",
 };

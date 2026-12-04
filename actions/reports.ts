@@ -8,6 +8,7 @@ import { notify, usersWithRole } from "@/lib/notify";
 import { prisma } from "@/lib/prisma";
 import { recurrenceFor } from "@/lib/recurrence";
 import { calcScore, committeeTriggers, isScale, levelOf, TRIGGER_LABEL } from "@/lib/risk";
+import { readReportDetails } from "@/lib/lookups-server";
 import { getRiskSettings } from "@/lib/settings";
 import { removeFiles, saveFiles, validateFiles } from "@/lib/storage";
 import { errorMessage, transition, WorkflowError } from "@/lib/workflow-server";
@@ -26,6 +27,8 @@ export async function submitReport(formData: FormData): Promise<ActionResult<{ i
   const occurredAt = date(formData.get("occurredAt"));
   const isUrgent = formData.get("isUrgent") === "true";
   const isAnonymous = formData.get("isAnonymous") === "true";
+  const reportedSeverity = int(formData.get("reportedSeverity"));
+  const immediateAction = str(formData.get("immediateAction"), 5000) || null;
   const files = formData.getAll("files").filter((f): f is File => f instanceof File && f.size > 0);
 
   if (!title) return fail("กรุณาระบุหัวข้อ");
@@ -33,11 +36,14 @@ export async function submitReport(formData: FormData): Promise<ActionResult<{ i
   if (categoryId == null) return fail("กรุณาเลือกหมวดหมู่");
   if (!occurredAt) return fail("กรุณาระบุวันที่เกิดเหตุ");
   if (occurredAt.getTime() > Date.now() + 5 * 60_000) return fail("วันที่เกิดเหตุต้องไม่เป็นอนาคต");
+  if (!isScale(reportedSeverity)) return fail("กรุณาประเมินความรุนแรงของผลกระทบ 1–5");
   const fileError = validateFiles(files);
   if (fileError) return fail(fileError);
 
   const category = await prisma.riskCategory.findFirst({ where: { id: categoryId, active: true } });
   if (!category) return fail("ไม่พบหมวดหมู่ที่เลือก");
+  const details = await readReportDetails(formData);
+  if (!details.ok) return fail(details.error);
 
   const stored = await saveFiles(files);
   try {
@@ -49,6 +55,10 @@ export async function submitReport(formData: FormData): Promise<ActionResult<{ i
             title,
             description,
             location,
+            ...details.text,
+            yearLevels: { connect: details.yearLevelIds.map((id) => ({ id })) },
+            reportedSeverity,
+            immediateAction,
             categoryId,
             occurredAt,
             isUrgent,
@@ -180,7 +190,7 @@ export async function screenReport(input: ScreenInput): Promise<ActionResult<{ c
       });
 
       // 3) ธงเฝ้าระวังกรรมการ (ประเมินเบื้องต้นเข้าเกณฑ์ 5.5)
-      const triggers = committeeTriggers({ score, recurrenceCount }, settings);
+      const triggers = committeeTriggers({ score, likelihood: input.likelihood, impact: input.impact, recurrenceCount }, settings);
       committeeWatch = triggers.length > 0;
 
       await tx.riskAssessment.create({

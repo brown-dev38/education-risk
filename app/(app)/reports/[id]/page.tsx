@@ -19,15 +19,12 @@ export default async function ReportPage({ params }: PageProps<"/reports/[id]">)
   const report = await getReportDetail(user, id);
   if (!report) notFound();
 
-  // ข้อมูลฟอร์มคัดกรอง โหลดเฉพาะเมื่อผู้คัดกรองต้องใช้
+  // ข้อมูลฟอร์ม (คัดกรอง / แก้ไขย้อนหลัง) โหลดเฉพาะ SECRETARY / ADMIN
   const screener = hasRole(user, "SECRETARY", "ADMIN");
-  const needsScreening = report.status === "SUBMITTED" && screener;
   const settings = await getRiskSettings();
   const [options, register, recurrenceNow] = await Promise.all([
-    needsScreening || (screener && report.status === "IN_PROGRESS")
-      ? getFormOptions()
-      : { categories: [], departments: [] },
-    needsScreening ? listRegister({ activeOnly: true }).then((r) => r.rows) : [],
+    screener ? getFormOptions() : { categories: [], departments: [], lookups: undefined },
+    screener ? listRegister({ activeOnly: true }).then((r) => r.rows) : [],
     report.status === "IN_PROGRESS" && hasRole(user, "SECRETARY", "ADMIN")
       ? recurrenceFor(prisma, { riskId: report.riskId, report, asOf: new Date(), windowDays: settings.recurrenceWindowDays })
       : 0,
@@ -41,7 +38,7 @@ export default async function ReportPage({ params }: PageProps<"/reports/[id]">)
       categories={options.categories}
       departments={options.departments}
       settings={settings}
-      extras={{ recurrenceNow, accept: ACCEPT_ATTR, maxFiles: MAX_FILES }}
+      extras={{ recurrenceNow, accept: ACCEPT_ATTR, maxFiles: MAX_FILES, lookups: options.lookups }}
     />
   );
 }

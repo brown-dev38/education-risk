@@ -11,8 +11,15 @@ function createClient() {
   return new PrismaClient({ adapter });
 }
 
-const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
+const globalForPrisma = globalThis as unknown as { prisma?: { $disconnect(): Promise<void> } };
 
-export const prisma = globalForPrisma.prisma ?? createClient();
+// หลัง `prisma generate` (เช่นเพิ่มตารางใหม่) dev hot-reload โหลดคลาส PrismaClient ตัวใหม่
+// แต่ตัวที่เก็บไว้ใน globalThis ยังเป็นของ schema เก่า (เช่น prisma.lookupOption เป็น undefined)
+// จึงสร้างใหม่เมื่อคลาสไม่ตรงกัน แล้วปิด connection ของตัวเก่า
+const cached = globalForPrisma.prisma;
+const stale = cached != null && !(cached instanceof PrismaClient);
+if (stale) void cached.$disconnect().catch(() => {});
+
+export const prisma: PrismaClient = cached instanceof PrismaClient ? cached : createClient();
 
 if (process.env.NODE_ENV !== "production") globalForPrisma.prisma = prisma;

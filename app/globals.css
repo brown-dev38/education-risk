@@ -19,6 +19,10 @@
   --badge: #e07a4f;
 
   --danger: #b14a33;
+  /* คำว่า "Risk" ในชื่อระบบ */
+  --brand-red: #c62828;
+  /* แดงโทนสว่างสำหรับพื้นเขียวเข้ม (sidebar / หน้า login) ให้อ่านออก */
+  --brand-red-light: #ff6b5e;
   --error-text: #a3391f;
   --alert-border: #ecc5b9;
   --alert-bg: #fffaf8;
@@ -40,6 +44,8 @@
   --color-focus-ring: var(--focus-ring);
   --color-badge: var(--badge);
   --color-danger: var(--danger);
+  --color-brand-red: var(--brand-red);
+  --color-brand-red-light: var(--brand-red-light);
   --color-error-text: var(--error-text);
   --color-alert-border: var(--alert-border);
   --color-alert-bg: var(--alert-bg);

@@ -37,6 +37,13 @@ export type ExportRow = {
   occurredAt: Date;
   createdAt: Date;
   location: string;
+  program: string;
+  site: string;
+  yearLevel: string;
+  course: string;
+  witness: string;
+  reportedSeverity: number | null;
+  immediateAction: string;
   department: string;
   status: string;
   urgent: boolean;
@@ -70,6 +77,7 @@ export async function getExportData(user: CurrentUser, f: ExportFilters) {
       include: {
         category: true,
         department: true,
+        yearLevels: { select: { name: true }, orderBy: { sortOrder: "asc" } },
         risk: { select: { code: true, title: true } },
         reporter: { select: { name: true } },
         assessments: { orderBy: { createdAt: "asc" }, select: { stage: true, score: true } },
@@ -91,6 +99,13 @@ export async function getExportData(user: CurrentUser, f: ExportFilters) {
       occurredAt: r.occurredAt,
       createdAt: r.createdAt,
       location: r.location ?? "",
+      program: r.program ?? "",
+      site: r.site ?? "",
+      yearLevel: r.yearLevels.map((y) => y.name).join(", "),
+      course: r.course ?? "",
+      witness: r.witness ?? "",
+      reportedSeverity: r.reportedSeverity,
+      immediateAction: r.immediateAction ?? "",
       department: r.department?.name ?? "",
       status: STATUS_META[r.status].label,
       urgent: r.isUrgent,

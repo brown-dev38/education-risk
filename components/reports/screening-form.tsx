@@ -14,6 +14,8 @@ import type { RegisterRow } from "@/lib/queries";
 import { committeeTriggers, levelOf, suggestLikelihood, TRIGGER_LABEL, type RiskSettings } from "@/lib/risk";
 
 type Option = { id: number; name: string };
+/** หมวดหมู่ + หน่วยงานรับผิดชอบตั้งต้น (ตั้งค่าในหน้าตั้งค่าข้อมูลพื้นฐาน) */
+type CategoryOption = Option & { departmentId?: number | null };
 
 type Values = {
   riskMode: "existing" | "new";
@@ -38,13 +40,19 @@ export default function ScreeningForm({
   departments,
   settings,
 }: {
-  report: { id: number; title: string; description: string; categoryId: number };
+  report: { id: number; title: string; description: string; categoryId: number; reportedSeverity: number | null };
   register: RegisterRow[];
-  categories: Option[];
+  categories: CategoryOption[];
   departments: Option[];
   settings: RiskSettings;
 }) {
   const [form] = Form.useForm<Values>();
+  // หน่วยงานรับผิดชอบของหมวด (เฉพาะที่ยังใช้งานอยู่)
+  const deptOfCategory = (categoryId?: number) => {
+    const id = categories.find((c) => c.id === categoryId)?.departmentId;
+    return id != null && departments.some((d) => d.id === id) ? id : undefined;
+  };
+  const categoryDept = deptOfCategory(report.categoryId);
   const router = useRouter();
   const [saving, setSaving] = useState(false);
 
@@ -58,7 +66,7 @@ export default function ScreeningForm({
   const recurrence = riskMode === "new" ? 1 : selected ? selected.recentCount + 1 : null;
   const suggested = recurrence != null ? suggestLikelihood(recurrence, settings.recurrenceWindowDays) : null;
   const score = likelihood && impact ? likelihood * impact : null;
-  const triggers = score != null && recurrence != null ? committeeTriggers({ score, recurrenceCount: recurrence }, settings) : [];
+  const triggers = score != null && recurrence != null ? committeeTriggers({ score, likelihood, impact, recurrenceCount: recurrence }, settings) : [];
 
   const onRiskChange = (id: number) => {
     const r = register.find((x) => x.id === id);
@@ -118,6 +126,11 @@ export default function ScreeningForm({
         newTitle: report.title,
         newDescription: report.description,
         newCategoryId: report.categoryId,
+        // ตั้งต้นจากความรุนแรงที่ผู้รายงานประเมิน เลขานุการปรับได้
+        impact: report.reportedSeverity ?? undefined,
+        // หมวดหมู่กำหนดหน่วยงานรับผิดชอบตั้งต้น เลขานุการเปลี่ยนได้
+        departmentId: categoryDept,
+        newOwnerDepartmentId: categoryDept,
       }}
     >
       <h4 className="m-0 mb-2 text-sm font-semibold text-green-dark">1. ผูกกับทะเบียนความเสี่ยง</h4>
@@ -178,7 +191,13 @@ export default function ScreeningForm({
           </Col>
           <Col xs={24} md={12}>
             <Form.Item name="newCategoryId" label="หมวดหมู่" rules={[{ required: true, message: "กรุณาเลือก" }]}>
-              <Select options={categories.map((c) => ({ value: c.id, label: c.name }))} />
+              <Select
+                options={categories.map((c) => ({ value: c.id, label: c.name }))}
+                onChange={(id: number) => {
+                  const dept = deptOfCategory(id);
+                  if (dept != null) form.setFieldValue("newOwnerDepartmentId", dept);
+                }}
+              />
             </Form.Item>
           </Col>
           <Col xs={24} md={12}>
@@ -205,7 +224,12 @@ export default function ScreeningForm({
           </Form.Item>
         </Col>
         <Col xs={24} md={12}>
-          <Form.Item name="impact" label="ผลกระทบ (Impact)" rules={[{ required: true, message: "กรุณาเลือก" }]}>
+          <Form.Item
+            name="impact"
+            label="ผลกระทบ (Impact)"
+            rules={[{ required: true, message: "กรุณาเลือก" }]}
+            extra={report.reportedSeverity ? `ผู้รายงานประเมินความรุนแรงไว้ระดับ ${report.reportedSeverity}` : undefined}
+          >
             <RiskScalePicker kind="impact" />
           </Form.Item>
         </Col>
@@ -235,7 +259,12 @@ export default function ScreeningForm({
       <h4 className="m-0 mt-2 mb-2 text-sm font-semibold text-green-dark">3. มอบหมายหน่วยงาน</h4>
       <Row gutter={16}>
         <Col xs={24} md={14}>
-          <Form.Item name="departmentId" label="หน่วยงานรับผิดชอบ" rules={[{ required: true, message: "กรุณาเลือกหน่วยงาน" }]}>
+          <Form.Item
+            name="departmentId"
+            label="หน่วยงานรับผิดชอบ"
+            rules={[{ required: true, message: "กรุณาเลือกหน่วยงาน" }]}
+            extra={categoryDept != null ? "เลือกให้ตามหมวดหมู่ของเรื่อง เปลี่ยนได้" : undefined}
+          >
             <Select
               showSearch={{ optionFilterProp: "label" }}
               placeholder="เลือกหน่วยงาน"

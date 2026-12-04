@@ -87,15 +87,33 @@ describe("committeeTriggers (OR)", () => {
   });
 
   it("คืนทุกเกณฑ์ที่เข้า", () => {
-    assert.deepEqual(committeeTriggers({ score: 20, recurrenceCount: 5, outcome: "UNRESOLVED" }, s), [
+    assert.deepEqual(committeeTriggers({ score: 20, likelihood: 4, impact: 5, recurrenceCount: 5, outcome: "UNRESOLVED" }, s), [
       "SCORE",
+      "IMPACT",
+      "LIKELIHOOD",
       "RECURRENCE",
       "UNRESOLVED",
     ]);
   });
 
   it("ใช้ค่าเกณฑ์จาก Setting", () => {
-    const custom = { committeeScore: 17, recurrenceWindowDays: 180, recurrenceThreshold: 5 };
-    assert.deepEqual(committeeTriggers({ score: 12, recurrenceCount: 4 }, custom), []);
+    const custom = { committeeScore: 17, committeeImpact: 5, committeeLikelihood: 5, recurrenceWindowDays: 180, recurrenceThreshold: 5 };
+    assert.deepEqual(committeeTriggers({ score: 12, likelihood: 4, impact: 3, recurrenceCount: 4 }, custom), []);
+  });
+
+  it("ผลกระทบ ≥ 4 อย่างเดียวก็เข้า แม้คะแนนต่ำ", () => {
+    assert.deepEqual(committeeTriggers({ score: 4, likelihood: 1, impact: 4, recurrenceCount: 1 }, s), ["IMPACT"]);
+  });
+
+  it("โอกาสเกิด ≥ 4 อย่างเดียวก็เข้า แม้คะแนนต่ำ", () => {
+    assert.deepEqual(committeeTriggers({ score: 4, likelihood: 4, impact: 1, recurrenceCount: 1 }, s), ["LIKELIHOOD"]);
+  });
+
+  it("ค่าตั้งต้นตามเกณฑ์: คะแนน 10 / ผลกระทบ 4 / โอกาสเกิด 4 / ซ้ำ 3 ครั้งใน 90 วัน", () => {
+    assert.equal(s.committeeScore, 10);
+    assert.equal(s.committeeImpact, 4);
+    assert.equal(s.committeeLikelihood, 4);
+    assert.equal(s.recurrenceThreshold, 3);
+    assert.equal(s.recurrenceWindowDays, 90);
   });
 });

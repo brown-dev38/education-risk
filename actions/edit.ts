@@ -1,0 +1,356 @@
+"use server";
+
+// แก้ไขข้อมูลย้อนหลังของแต่ละขั้น (ADMIN, SECRETARY) — ไม่เปลี่ยนสถานะเรื่อง
+// ทุกการแก้บันทึกลง StatusHistory (from = to = สถานะปัจจุบัน) ว่าใครแก้ขั้นไหน ฟิลด์อะไร
+
+import { revalidatePath } from "next/cache";
+import { date, fail, int, str, type ActionResult } from "@/lib/action-result";
+import { requireRole, type CurrentUser } from "@/lib/auth";
+import type { Prisma } from "@/lib/generated/prisma/client";
+import { prisma } from "@/lib/prisma";
+import { calcScore, committeeTriggers, isScale, levelOf } from "@/lib/risk";
+import { LOOKUP_META, TEXT_FIELD, TEXT_KINDS } from "@/lib/lookups";
+import { readReportDetails } from "@/lib/lookups-server";
+import { getRiskSettings } from "@/lib/settings";
+import { MAX_FILES, removeFiles, saveFiles, validateFiles, type StoredFile } from "@/lib/storage";
+import { errorMessage, WorkflowError } from "@/lib/workflow-server";
+
+type Tx = Prisma.TransactionClient;
+
+const editor = () => requireRole("SECRETARY", "ADMIN");
+
+/** ชื่อฟิลด์ที่เปลี่ยน (เทียบค่าเดิม/ใหม่) สำหรับบันทึกประวัติ */
+function changed(labels: Record<string, string>, before: Record<string, unknown>, after: Record<string, unknown>) {
+  const norm = (v: unknown) => (v instanceof Date ? v.getTime() : v ?? null);
+  return Object.keys(labels).filter((k) => k in after && norm(before[k]) !== norm(after[k])).map((k) => labels[k]);
+}
+
+async function logEdit(tx: Tx, reportId: number, actor: CurrentUser, step: string, fields: string[], extra?: string) {
+  const report = await tx.riskReport.findUniqueOrThrow({ where: { id: reportId }, select: { status: true } });
+  const what = [fields.length ? fields.join(", ") : null, extra].filter(Boolean).join(" · ");
+  await tx.statusHistory.create({
+    data: { reportId, from: report.status, to: report.status, actorId: actor.id, note: `แก้ไขขั้น${step}: ${what || "ไม่มีการเปลี่ยนแปลง"}` },
+  });
+}
+
+/** เพิ่มไฟล์ใหม่ + ลบไฟล์ที่เลือก (เฉพาะไฟล์ของขั้นนั้นในเรื่องนั้น) */
+async function syncFiles(
+  tx: Tx,
+  reportId: number,
+  stage: "SUBMITTED" | "IN_PROGRESS",
+  actor: CurrentUser,
+  stored: StoredFile[],
+  removeIds: number[],
+) {
+  const toRemove = removeIds.length
+    ? await tx.attachment.findMany({ where: { id: { in: removeIds }, reportId, stage } })
+    : [];
+  if (toRemove.length) await tx.attachment.deleteMany({ where: { id: { in: toRemove.map((a) => a.id) } } });
+  if (stored.length) {
+    await tx.attachment.createMany({ data: stored.map((s) => ({ ...s, reportId, stage, uploadedById: actor.id })) });
+  }
+  const count = await tx.attachment.count({ where: { reportId, stage } });
+  if (count > MAX_FILES * 2) throw new WorkflowError(`ไฟล์แนบของขั้นนี้มากเกินไป (สูงสุด ${MAX_FILES * 2} ไฟล์)`);
+  const notes = [
+    stored.length ? `เพิ่มไฟล์ ${stored.map((s) => s.fileName).join(", ")}` : null,
+    toRemove.length ? `ลบไฟล์ ${toRemove.map((a) => a.fileName).join(", ")}` : null,
+  ].filter(Boolean);
+  return { removedKeys: toRemove.map((a) => a.storageKey), note: notes.join(" · ") };
+}
+
+function filesFrom(fd: FormData) {
+  const files = fd.getAll("files").filter((f): f is File => f instanceof File && f.size > 0);
+  const removeIds = fd
+    .getAll("removeIds")
+    .map((v) => int(v))
+    .filter((v): v is number => v != null);
+  return { files, removeIds };
+}
+
+async function withFiles(files: File[], run: (stored: StoredFile[]) => Promise<string[]>): Promise<ActionResult> {
+  const err = validateFiles(files);
+  if (err) return fail(err);
+  const stored = await saveFiles(files);
+  try {
+    const removedKeys = await run(stored);
+    await removeFiles(removedKeys); // ลบไฟล์จริงหลัง commit สำเร็จ
+  } catch (e) {
+    await removeFiles(stored.map((s) => s.storageKey));
+    return fail(errorMessage(e));
+  }
+  revalidatePath("/", "layout");
+  return { ok: true };
+}
+
+/* ---------------- ขั้นรายงานเหตุการณ์ ---------------- */
+
+export async function editReportInfo(fd: FormData): Promise<ActionResult> {
+  const user = await editor();
+  const reportId = int(fd.get("reportId"));
+  const data = {
+    title: str(fd.get("title"), 200),
+    description: str(fd.get("description"), 5000),
+    location: str(fd.get("location"), 300) || null,
+    categoryId: int(fd.get("categoryId")),
+    occurredAt: date(fd.get("occurredAt")),
+    isUrgent: fd.get("isUrgent") === "true",
+    isAnonymous: fd.get("isAnonymous") === "true",
+    reportedSeverity: int(fd.get("reportedSeverity")),
+    immediateAction: str(fd.get("immediateAction"), 5000) || null,
+  };
+  if (reportId == null) return fail("ไม่พบเรื่อง");
+  if (!data.title || !data.description) return fail("กรุณาระบุหัวข้อและรายละเอียด");
+  if (data.categoryId == null) return fail("กรุณาเลือกหมวดหมู่");
+  if (!data.occurredAt) return fail("กรุณาระบุวันที่เกิดเหตุ");
+  // เรื่องเก่าที่ยังไม่มีความรุนแรง เว้นว่างได้ ถ้าระบุต้องเป็น 1–5
+  if (data.reportedSeverity != null && !isScale(data.reportedSeverity)) return fail("ความรุนแรงต้องเป็น 1–5");
+  const current = await prisma.riskReport.findUnique({ where: { id: reportId }, include: { yearLevels: { select: { id: true } } } });
+  if (!current) return fail("ไม่พบเรื่องนี้");
+  const details = await readReportDetails(
+    fd,
+    current.yearLevels.map((y) => y.id),
+  );
+  if (!details.ok) return fail(details.error);
+  const { files, removeIds } = filesFrom(fd);
+
+  return withFiles(files, (stored) =>
+    prisma.$transaction(async (tx) => {
+      const before = await tx.riskReport.findUnique({ where: { id: reportId }, include: { yearLevels: { select: { id: true } } } });
+      if (!before) throw new WorkflowError("ไม่พบเรื่องนี้");
+      const update = { ...data, ...details.text, categoryId: data.categoryId!, occurredAt: data.occurredAt! };
+      const yearKey = (ids: number[]) => [...ids].sort((a, b) => a - b).join(",");
+      const yearsChanged = yearKey(before.yearLevels.map((y) => y.id)) !== yearKey(details.yearLevelIds);
+      await tx.riskReport.update({
+        where: { id: reportId },
+        // ตั้งเป็นเร่งด่วนครั้งแรกโดยผู้แก้ ถือว่ารับทราบแล้ว
+        data: {
+          ...update,
+          yearLevels: { set: details.yearLevelIds.map((id) => ({ id })) },
+          ...(update.isUrgent && !before.isUrgent ? { urgentAckAt: new Date() } : {}),
+        },
+      });
+      const f = await syncFiles(tx, reportId, "SUBMITTED", user, stored, removeIds);
+      const fields = changed(
+        {
+          title: "หัวข้อ",
+          description: "รายละเอียด",
+          location: "สถานที่",
+          ...Object.fromEntries(TEXT_KINDS.map((k) => [TEXT_FIELD[k], LOOKUP_META[k].label])),
+          reportedSeverity: "ความรุนแรงเบื้องต้น",
+          immediateAction: "การช่วยเหลือที่ทำแล้ว",
+          categoryId: "หมวดหมู่",
+          occurredAt: "วันที่เกิดเหตุ",
+          isUrgent: "เร่งด่วน",
+          isAnonymous: "การเปิดเผยตัวตน",
+        },
+        before,
+        update,
+      );
+      if (yearsChanged) fields.push(LOOKUP_META.YEAR_LEVEL.label);
+      await logEdit(tx, reportId, user, "รายงานเหตุการณ์", fields, f.note);
+      return f.removedKeys;
+    }),
+  );
+}
+
+/* ---------------- ขั้นคัดกรอง ---------------- */
+
+export type ScreeningEdit = {
+  reportId: number;
+  riskId: number | null;
+  likelihood: number;
+  impact: number;
+  departmentId: number | null;
+  dueDate: string | null;
+  screeningNote?: string;
+};
+
+export async function editScreening(input: ScreeningEdit): Promise<ActionResult> {
+  const user = await editor();
+  if (!isScale(input.likelihood) || !isScale(input.impact)) return fail("กรุณาประเมินโอกาสเกิดและผลกระทบ (1–5)");
+  const dueDate = input.dueDate ? date(input.dueDate) : null;
+  const settings = await getRiskSettings();
+  const score = calcScore(input.likelihood, input.impact);
+
+  try {
+    await prisma.$transaction(async (tx) => {
+      const before = await tx.riskReport.findUnique({
+        where: { id: input.reportId },
+        include: { assessments: { where: { stage: "INITIAL" }, take: 1 } },
+      });
+      if (!before) throw new WorkflowError("ไม่พบเรื่องนี้");
+      if (input.riskId != null && !(await tx.riskRegister.findUnique({ where: { id: input.riskId } }))) {
+        throw new WorkflowError("ไม่พบรายการทะเบียน");
+      }
+      const initial = before.assessments[0];
+      const triggers = committeeTriggers({ score, likelihood: input.likelihood, impact: input.impact, recurrenceCount: initial?.recurrenceCount ?? 1 }, settings);
+
+      const update = {
+        riskId: input.riskId,
+        departmentId: input.departmentId,
+        dueDate,
+        screeningNote: input.screeningNote?.trim().slice(0, 5000) || null,
+        committeeWatch: triggers.length > 0,
+      };
+      await tx.riskReport.update({ where: { id: before.id }, data: update });
+
+      let scoreChanged = false;
+      if (initial) {
+        scoreChanged = initial.likelihood !== input.likelihood || initial.impact !== input.impact;
+        if (scoreChanged) {
+          await tx.riskAssessment.update({
+            where: { id: initial.id },
+            data: { likelihood: input.likelihood, impact: input.impact, score, level: levelOf(score), triggers, systemSuggested: triggers.length > 0, needsCommittee: triggers.length > 0 },
+          });
+        }
+      } else {
+        scoreChanged = true;
+        await tx.riskAssessment.create({
+          data: {
+            reportId: before.id,
+            round: 0,
+            stage: "INITIAL",
+            likelihood: input.likelihood,
+            impact: input.impact,
+            score,
+            level: levelOf(score),
+            recurrenceCount: 1,
+            triggers,
+            needsCommittee: triggers.length > 0,
+            systemSuggested: triggers.length > 0,
+            assessedById: user.id,
+          },
+        });
+      }
+
+      const fields = changed(
+        { riskId: "ทะเบียน", departmentId: "หน่วยงาน", dueDate: "กำหนดเสร็จ", screeningNote: "หมายเหตุ" },
+        before,
+        update,
+      );
+      if (scoreChanged) fields.push(`ประเมินเบื้องต้น ${input.likelihood}×${input.impact}=${score}`);
+      await logEdit(tx, before.id, user, "คัดกรอง", fields);
+    });
+  } catch (e) {
+    return fail(errorMessage(e));
+  }
+  revalidatePath("/", "layout");
+  return { ok: true };
+}
+
+export type ReferralEdit = { reportId: number; organization: string; letterNo?: string; sentAt: string; respondedAt?: string | null; outcome?: string };
+
+export async function editReferral(input: ReferralEdit): Promise<ActionResult> {
+  const user = await editor();
+  const organization = input.organization?.trim().slice(0, 200);
+  const sentAt = date(input.sentAt);
+  if (!organization || !sentAt) return fail("กรุณาระบุหน่วยงานภายนอกและวันที่ส่ง");
+  try {
+    await prisma.$transaction(async (tx) => {
+      const before = await tx.externalReferral.findUnique({ where: { reportId: input.reportId } });
+      if (!before) throw new WorkflowError("เรื่องนี้ไม่ได้ส่งต่อภายนอก");
+      const update = {
+        organization,
+        letterNo: input.letterNo?.trim().slice(0, 100) || null,
+        sentAt,
+        respondedAt: input.respondedAt ? date(input.respondedAt) : null,
+        outcome: input.outcome?.trim().slice(0, 5000) || null,
+      };
+      await tx.externalReferral.update({ where: { id: before.id }, data: update });
+      const fields = changed(
+        { organization: "หน่วยงานภายนอก", letterNo: "เลขหนังสือ", sentAt: "วันที่ส่ง", respondedAt: "วันที่ตอบกลับ", outcome: "ผลจากภายนอก" },
+        before,
+        update,
+      );
+      await logEdit(tx, input.reportId, user, "ส่งต่อภายนอก", fields);
+    });
+  } catch (e) {
+    return fail(errorMessage(e));
+  }
+  revalidatePath("/", "layout");
+  return { ok: true };
+}
+
+/* ---------------- ขั้นแก้ไข + ประเมิน ---------------- */
+
+export async function editResult(fd: FormData): Promise<ActionResult> {
+  const user = await editor();
+  const reportId = int(fd.get("reportId"));
+  const rootCause = str(fd.get("rootCause"), 5000) || null;
+  const actionTaken = str(fd.get("actionTaken"), 5000);
+  const rawOutcome = fd.get("outcome");
+  const likelihood = int(fd.get("likelihood"));
+  const impact = int(fd.get("impact"));
+  if (reportId == null) return fail("ไม่พบเรื่อง");
+  if (!actionTaken) return fail("กรุณาระบุการแก้ไข");
+  if (rawOutcome !== "RESOLVED" && rawOutcome !== "UNRESOLVED") return fail("กรุณาระบุผลการแก้ไข");
+  const outcome: "RESOLVED" | "UNRESOLVED" = rawOutcome;
+  if (!isScale(likelihood) || !isScale(impact)) return fail("กรุณาประเมินโอกาสเกิดและผลกระทบ (1–5)");
+  const { files, removeIds } = filesFrom(fd);
+  const settings = await getRiskSettings();
+  const score = calcScore(likelihood, impact);
+
+  return withFiles(files, (stored) =>
+    prisma.$transaction(async (tx) => {
+      const action = await tx.actionReport.findFirst({ where: { reportId }, orderBy: { round: "desc" } });
+      const residual = await tx.riskAssessment.findFirst({ where: { reportId, stage: "RESIDUAL" }, orderBy: { createdAt: "desc" } });
+      if (!action || !residual) throw new WorkflowError("ยังไม่มีผลการแก้ไขให้แก้");
+
+      const actionUpdate = { rootCause, actionTaken, outcome };
+      await tx.actionReport.update({ where: { id: action.id }, data: actionUpdate });
+
+      const fields = changed({ rootCause: "สาเหตุ", actionTaken: "การแก้ไข", outcome: "ผลการแก้ไข" }, action, actionUpdate);
+      if (residual.likelihood !== likelihood || residual.impact !== impact || action.outcome !== outcome) {
+        // คำนวณเกณฑ์ใหม่เพื่ออ้างอิง แต่คงคำตัดสิน (needsCommittee) เดิมไว้ เพราะสถานะเรื่องไม่เปลี่ยน
+        const triggers = committeeTriggers({ score, likelihood, impact, recurrenceCount: residual.recurrenceCount, outcome }, settings);
+        await tx.riskAssessment.update({
+          where: { id: residual.id },
+          data: { likelihood, impact, score, level: levelOf(score), triggers, systemSuggested: triggers.length > 0 },
+        });
+        if (residual.likelihood !== likelihood || residual.impact !== impact) fields.push(`ประเมินหลังแก้ไข ${likelihood}×${impact}=${score}`);
+      }
+      const f = await syncFiles(tx, reportId, "IN_PROGRESS", user, stored, removeIds);
+      await logEdit(tx, reportId, user, "แก้ไข + ประเมิน", fields, f.note);
+      return f.removedKeys;
+    }),
+  );
+}
+
+/* ---------------- มติกรรมการ / สรุปตอนปิด ---------------- */
+
+export async function editDecision(input: { decisionId: number; summary: string }): Promise<ActionResult> {
+  const user = await editor();
+  const summary = input.summary?.trim().slice(0, 5000);
+  if (!summary) return fail("กรุณาระบุมติ");
+  try {
+    await prisma.$transaction(async (tx) => {
+      const d = await tx.committeeDecision.findUnique({ where: { id: input.decisionId }, include: { meeting: true } });
+      if (!d) throw new WorkflowError("ไม่พบมติ");
+      await tx.committeeDecision.update({ where: { id: d.id }, data: { summary } });
+      await logEdit(tx, d.reportId, user, "คณะกรรมการ", d.summary !== summary ? [`มติที่ประชุม ${d.meeting.meetingNo}`] : []);
+    });
+  } catch (e) {
+    return fail(errorMessage(e));
+  }
+  revalidatePath("/", "layout");
+  return { ok: true };
+}
+
+export async function editClosing(input: { reportId: number; closingSummary: string }): Promise<ActionResult> {
+  const user = await editor();
+  const closingSummary = input.closingSummary?.trim().slice(0, 5000);
+  if (!closingSummary) return fail("กรุณาสรุปผล");
+  try {
+    await prisma.$transaction(async (tx) => {
+      const r = await tx.riskReport.findUnique({ where: { id: input.reportId } });
+      if (!r) throw new WorkflowError("ไม่พบเรื่องนี้");
+      if (r.status !== "CLOSED") throw new WorkflowError("เรื่องนี้ยังไม่ปิด");
+      await tx.riskReport.update({ where: { id: r.id }, data: { closingSummary } });
+      await logEdit(tx, r.id, user, "ปิดเรื่อง", r.closingSummary !== closingSummary ? ["สรุปผล"] : []);
+    });
+  } catch (e) {
+    return fail(errorMessage(e));
+  }
+  revalidatePath("/", "layout");
+  return { ok: true };
+}
