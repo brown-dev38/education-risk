@@ -53,5 +53,5 @@ export function appendDetails(fd: FormData, v: ReportDetailValues) {
 }
 
 /** แท็บในหน้าตั้งค่าข้อมูลพื้นฐาน */
-export const OPTION_TABS = ["CATEGORY", "DEPARTMENT", ...LOOKUP_KINDS, "CRITERIA"] as const;
+export const OPTION_TABS = ["CATEGORY", "DEPARTMENT", ...LOOKUP_KINDS, "SCALES", "CRITERIA"] as const;
 export type OptionTab = (typeof OPTION_TABS)[number];

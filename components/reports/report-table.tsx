@@ -1,32 +1,39 @@
 "use client";
 
-import { Input, Select, Switch, Table, Tooltip } from "antd";
+import { Button, Dropdown, Input, Select, Switch, Table, Tooltip } from "antd";
 import type { TableColumnsType } from "antd";
-import { Eye, Siren } from "lucide-react";
+import { Download, Eye, FileSpreadsheet, FileText, Siren } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import RiskBadge from "@/components/risk-badge";
 import StatusBadge from "@/components/status-badge";
+import DeleteReportButton from "./delete-report-button";
 import { STATUS_KEYS, STATUS_META } from "@/lib/constants";
 import { fmtDate, isOverdue } from "@/lib/format";
 import type { ReportListRow } from "@/lib/queries";
 import type { ReportStatus } from "@/lib/workflow";
 
+/** ปุ่มท้ายแถว: export รายเรื่อง (ADMIN/SECRETARY/COMMITTEE) และลบ (ADMIN) */
+export type RowActions = { canExport: boolean; canDelete: boolean };
+
 export default function ReportTable({
   rows,
   showFilters = false,
   emptyText = "ไม่มีเรื่อง",
+  rowActions,
 }: {
   rows: ReportListRow[];
   showFilters?: boolean;
   emptyText?: string;
+  rowActions?: RowActions;
 }) {
+  const cols = rowActions && (rowActions.canExport || rowActions.canDelete) ? [...columns, actionsColumn(rowActions)] : columns;
   return (
     <div className="flex flex-col gap-3">
       {showFilters && <Filters />}
       <Table<ReportListRow>
         rowKey="id"
-        columns={columns}
+        columns={cols}
         dataSource={rows}
         pagination={rows.length > 20 ? { pageSize: 20, showSizeChanger: false } : false}
         scroll={{ x: 1000 }}
@@ -35,6 +42,51 @@ export default function ReportTable({
       />
     </div>
   );
+}
+
+function actionsColumn(a: RowActions): TableColumnsType<ReportListRow>[number] {
+  return {
+    title: "",
+    key: "actions",
+    width: a.canDelete ? 110 : 80,
+    fixed: "right",
+    render: (_, r) => (
+      <span className="flex items-center justify-end gap-1">
+        {a.canExport && (
+          <Dropdown
+            trigger={["click"]}
+            menu={{
+              items: [
+                {
+                  key: "pdf",
+                  icon: <FileText size={14} />,
+                  label: (
+                    <a href={`/export/reports/${r.id}`} target="_blank" rel="noopener">
+                      PDF (พิมพ์)
+                    </a>
+                  ),
+                },
+                {
+                  key: "csv",
+                  icon: <FileSpreadsheet size={14} />,
+                  label: (
+                    <a href={`/api/export/reports/${r.id}`} download={`${r.code}.csv`}>
+                      CSV
+                    </a>
+                  ),
+                },
+              ],
+            }}
+          >
+            <Tooltip title="Export เรื่องนี้">
+              <Button size="small" type="text" icon={<Download size={15} />} aria-label={`Export ${r.code}`} />
+            </Tooltip>
+          </Dropdown>
+        )}
+        {a.canDelete && <DeleteReportButton compact reportId={r.id} code={r.code} />}
+      </span>
+    ),
+  };
 }
 
 function Filters() {

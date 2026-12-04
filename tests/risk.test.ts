@@ -5,7 +5,9 @@ import {
   committeeTriggers,
   countRecurrence,
   DEFAULT_RISK_SETTINGS,
+  DEFAULT_SCALES,
   levelOf,
+  parseScale,
   suggestLikelihood,
 } from "../lib/risk";
 
@@ -115,5 +117,28 @@ describe("committeeTriggers (OR)", () => {
     assert.equal(s.committeeLikelihood, 4);
     assert.equal(s.recurrenceThreshold, 3);
     assert.equal(s.recurrenceWindowDays, 90);
+  });
+});
+
+describe("parseScale (คำอธิบายระดับ 1–5 ที่ตั้งค่าได้)", () => {
+  const five = [1, 2, 3, 4, 5].map((n) => ({ label: ` ระดับ ${n} `, hint: `คำอธิบาย ${n}` }));
+
+  it("รับ 5 ระดับ ตัดช่องว่าง และกำหนด value 1–5 ตามลำดับ", () => {
+    const s = parseScale(five);
+    assert.equal(s?.length, 5);
+    assert.deepEqual(s?.[0], { value: 1, label: "ระดับ 1", hint: "คำอธิบาย 1" });
+    assert.equal(s?.[4].value, 5);
+  });
+
+  it("ไม่ครบ 5 ระดับ หรือชื่อว่าง หรือยาวเกิน → null (ใช้ค่าตั้งต้น)", () => {
+    assert.equal(parseScale(five.slice(0, 4)), null);
+    assert.equal(parseScale([...five.slice(0, 4), { label: "  ", hint: "" }]), null);
+    assert.equal(parseScale([...five.slice(0, 4), { label: "x".repeat(41), hint: "" }]), null);
+    assert.equal(parseScale("ไม่ใช่ array"), null);
+  });
+
+  it("ค่าตั้งต้นมีครบ 5 ระดับทั้งสองแบบ", () => {
+    assert.equal(parseScale(DEFAULT_SCALES.likelihood)?.length, 5);
+    assert.equal(parseScale(DEFAULT_SCALES.impact)?.length, 5);
   });
 });

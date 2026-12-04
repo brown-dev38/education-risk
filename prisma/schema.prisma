@@ -127,6 +127,22 @@ model RiskCategory {
 
   reports RiskReport[]
   risks   RiskRegister[]
+  topics  CategoryTopic[]
+}
+
+/// ประเด็นย่อยของหมวดหมู่งาน ผู้รายงานเลือกได้หลังเลือกหมวด (ไม่บังคับ)
+model CategoryTopic {
+  id         Int          @id @default(autoincrement())
+  categoryId Int
+  category   RiskCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  name       String
+  sortOrder  Int          @default(0)
+  active     Boolean      @default(true)
+
+  reports RiskReport[]
+
+  @@unique([categoryId, name])
+  @@index([categoryId, sortOrder])
 }
 
 /// ทะเบียนความเสี่ยง: 1 รายการ = 1 ความเสี่ยงที่ระบุแล้ว หลายเหตุการณ์ผูกเข้าได้
@@ -161,6 +177,9 @@ model RiskReport {
   description      String         @db.Text
   categoryId       Int
   category         RiskCategory   @relation(fields: [categoryId], references: [id])
+  /// ประเด็นย่อย ต้องอยู่ในหมวดเดียวกับ categoryId
+  topicId          Int?
+  topic            CategoryTopic? @relation(fields: [topicId], references: [id], onDelete: SetNull)
   occurredAt       DateTime
   location         String?
   // ข้อมูลประกอบ (ไม่บังคับ) เลือกจากรายการตั้งค่า หรือพิมพ์เอง จึงเก็บเป็นข้อความ
@@ -362,5 +381,6 @@ model Notification {
 /// ค่าเกณฑ์ที่ ADMIN ปรับได้: risk.committeeScore, recurrence.windowDays, recurrence.threshold
 model Setting {
   key   String @id
-  value String
+  /// ตัวเลข หรือ JSON (เช่น คำอธิบายระดับ 1–5)
+  value String @db.Text
 }

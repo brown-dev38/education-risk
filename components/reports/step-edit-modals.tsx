@@ -12,6 +12,7 @@ import toast from "react-hot-toast";
 import { editClosing, editDecision, editReferral, editReportInfo, editResult, editScreening } from "@/actions/edit";
 import RiskBadge from "@/components/risk-badge";
 import RiskScalePicker from "@/components/risk-scale-picker";
+import CategoryFields, { type CategoryOption } from "@/components/reports/category-fields";
 import LookupFields from "@/components/reports/lookup-fields";
 import { appendDetails, type LookupOptions, type ReportDetailValues, type TextField } from "@/lib/lookups";
 import type { RegisterRow } from "@/lib/queries";
@@ -27,8 +28,11 @@ function EditModal<V extends object>({
   onSubmit,
   children,
   width = 640,
+  buttonLabel = "แก้ไข",
 }: {
   title: string;
+  /** ข้อความบนปุ่ม (ตั้งเมื่อมีปุ่มแก้ไขหลายปุ่มในขั้นเดียวกัน) */
+  buttonLabel?: string;
   initialValues: Partial<V>;
   onSubmit: (v: V) => Promise<Result>;
   children: React.ReactNode | ((form: ReturnType<typeof Form.useForm<V>>[0]) => React.ReactNode);
@@ -58,7 +62,7 @@ function EditModal<V extends object>({
   return (
     <>
       <Button size="small" icon={<Pencil size={14} />} onClick={() => setOpen(true)}>
-        แก้ไข
+        {buttonLabel}
       </Button>
       <Modal
         open={open}
@@ -118,6 +122,7 @@ function appendFiles(fd: FormData, files: UploadFile[], removeIds?: number[]) {
 type InfoV = {
   title: string;
   categoryId: number;
+  topicId?: number | null;
   occurredAt: Dayjs;
   location?: string;
   description: string;
@@ -135,8 +140,21 @@ export function EditReportInfo({
   attachments,
   accept,
 }: {
-  report: { id: number; title: string; categoryId: number; occurredAt: Date | string; location: string | null; description: string; isUrgent: boolean; isAnonymous: boolean; reportedSeverity: number | null; immediateAction: string | null; yearLevels: { id: number }[] } & Record<TextField, string | null>;
-  categories: Option[];
+  report: {
+    id: number;
+    title: string;
+    categoryId: number;
+    topicId: number | null;
+    occurredAt: Date | string;
+    location: string | null;
+    description: string;
+    isUrgent: boolean;
+    isAnonymous: boolean;
+    reportedSeverity: number | null;
+    immediateAction: string | null;
+    yearLevels: { id: number }[];
+  } & Record<TextField, string | null>;
+  categories: CategoryOption[];
   lookups: LookupOptions;
   attachments: FileItem[];
   accept: string;
@@ -158,6 +176,7 @@ export function EditReportInfo({
         fd.set("reportId", String(report.id));
         fd.set("title", v.title);
         fd.set("categoryId", String(v.categoryId));
+        fd.set("topicId", v.topicId != null ? String(v.topicId) : "");
         fd.set("occurredAt", v.occurredAt.toISOString());
         fd.set("location", v.location ?? "");
         appendDetails(fd, v);
@@ -174,11 +193,7 @@ export function EditReportInfo({
         <Input maxLength={200} />
       </Form.Item>
       <Row gutter={16}>
-        <Col xs={24} md={12}>
-          <Form.Item name="categoryId" label="หมวดหมู่" rules={[{ required: true }]}>
-            <Select options={categories.map((c) => ({ value: c.id, label: c.name }))} />
-          </Form.Item>
-        </Col>
+        <CategoryFields categories={categories} currentTopicId={report.topicId} />
         <Col xs={24} md={12}>
           <Form.Item name="occurredAt" label="วันที่เกิดเหตุ" rules={[{ required: true }]}>
             <DatePicker showTime={{ format: "HH:mm" }} format="D MMM BBBB HH:mm" className="w-full" />
@@ -213,22 +228,40 @@ export function EditReportInfo({
 
 /* ---------------- คัดกรอง ---------------- */
 
-type ScreenV = { riskId: number | null; likelihood: number; impact: number; departmentId: number | null; dueDate: Dayjs | null; screeningNote?: string };
+type ScreenV = {
+  riskId: number | null;
+  likelihood: number;
+  impact: number;
+  departmentId: number | null;
+  dueDate: Dayjs | null;
+  screeningNote?: string;
+};
 
 export function EditScreening({
   reportId,
   initial,
   register,
   departments,
+  assessmentOnly = false,
 }: {
   reportId: number;
-  initial: { riskId: number | null; likelihood?: number; impact?: number; departmentId: number | null; dueDate: Date | string | null; screeningNote: string | null };
+  initial: {
+    riskId: number | null;
+    likelihood?: number;
+    impact?: number;
+    departmentId: number | null;
+    dueDate: Date | string | null;
+    screeningNote: string | null;
+  };
   register: RegisterRow[];
   departments: Option[];
+  /** เรื่องส่งต่อภายนอก: แก้เฉพาะทะเบียน + ประเมินเบื้องต้น (ไม่มีหน่วยงานภายใน/กำหนดเสร็จ) */
+  assessmentOnly?: boolean;
 }) {
   return (
     <EditModal<ScreenV>
-      title="แก้ไขการคัดกรอง"
+      title={assessmentOnly ? "แก้ไขการประเมินเบื้องต้น" : "แก้ไขการคัดกรอง"}
+      buttonLabel={assessmentOnly ? "แก้ไขการประเมิน" : undefined}
       width={720}
       initialValues={{
         riskId: initial.riskId,
@@ -244,13 +277,21 @@ export function EditScreening({
           riskId: v.riskId ?? null,
           likelihood: v.likelihood,
           impact: v.impact,
-          departmentId: v.departmentId ?? null,
-          dueDate: v.dueDate ? v.dueDate.endOf("day").toISOString() : null,
-          screeningNote: v.screeningNote,
+          ...(assessmentOnly
+            ? {
+                departmentId: initial.departmentId,
+                dueDate: initial.dueDate ? new Date(initial.dueDate).toISOString() : null,
+                screeningNote: initial.screeningNote ?? undefined,
+              }
+            : {
+                departmentId: v.departmentId ?? null,
+                dueDate: v.dueDate ? v.dueDate.endOf("day").toISOString() : null,
+                screeningNote: v.screeningNote,
+              }),
         })
       }
     >
-      {(form) => <ScreeningFields form={form} register={register} departments={departments} />}
+      {(form) => <ScreeningFields form={form} register={register} departments={departments} assessmentOnly={assessmentOnly} />}
     </EditModal>
   );
 }
@@ -259,10 +300,12 @@ function ScreeningFields({
   form,
   register,
   departments,
+  assessmentOnly,
 }: {
   form: ReturnType<typeof Form.useForm<ScreenV>>[0];
   register: RegisterRow[];
   departments: Option[];
+  assessmentOnly: boolean;
 }) {
   const l = Form.useWatch("likelihood", form);
   const i = Form.useWatch("impact", form);
@@ -292,21 +335,29 @@ function ScreeningFields({
           คะแนน <RiskBadge score={l * i} />
         </div>
       ) : null}
-      <Row gutter={16}>
-        <Col xs={24} md={14}>
-          <Form.Item name="departmentId" label="หน่วยงาน">
-            <Select allowClear showSearch={{ optionFilterProp: "label" }} options={departments.map((d) => ({ value: d.id, label: d.name }))} />
+      {!assessmentOnly && (
+        <>
+          <Row gutter={16}>
+            <Col xs={24} md={14}>
+              <Form.Item name="departmentId" label="หน่วยงาน">
+                <Select
+                  allowClear
+                  showSearch={{ optionFilterProp: "label" }}
+                  options={departments.map((d) => ({ value: d.id, label: d.name }))}
+                />
+              </Form.Item>
+            </Col>
+            <Col xs={24} md={10}>
+              <Form.Item name="dueDate" label="กำหนดเสร็จ">
+                <DatePicker format="D MMM BBBB" className="w-full" />
+              </Form.Item>
+            </Col>
+          </Row>
+          <Form.Item name="screeningNote" label="หมายเหตุคัดกรอง">
+            <Input.TextArea rows={2} maxLength={5000} />
           </Form.Item>
-        </Col>
-        <Col xs={24} md={10}>
-          <Form.Item name="dueDate" label="กำหนดเสร็จ">
-            <DatePicker format="D MMM BBBB" className="w-full" />
-          </Form.Item>
-        </Col>
-      </Row>
-      <Form.Item name="screeningNote" label="หมายเหตุคัดกรอง">
-        <Input.TextArea rows={2} maxLength={5000} />
-      </Form.Item>
+        </>
+      )}
     </>
   );
 }
@@ -320,11 +371,18 @@ export function EditReferral({
   referral,
 }: {
   reportId: number;
-  referral: { organization: string; letterNo: string | null; sentAt: Date | string; respondedAt: Date | string | null; outcome: string | null };
+  referral: {
+    organization: string;
+    letterNo: string | null;
+    sentAt: Date | string;
+    respondedAt: Date | string | null;
+    outcome: string | null;
+  };
 }) {
   return (
     <EditModal<ReferV>
       title="แก้ไขการส่งต่อภายนอก"
+      buttonLabel="แก้ไขการส่งต่อ"
       initialValues={{
         organization: referral.organization,
         letterNo: referral.letterNo ?? "",
@@ -372,7 +430,14 @@ export function EditReferral({
 
 /* ---------------- แก้ไข + ประเมิน ---------------- */
 
-type ResultV = { rootCause?: string; actionTaken: string; outcome: "RESOLVED" | "UNRESOLVED"; likelihood: number; impact: number; removeIds?: number[] };
+type ResultV = {
+  rootCause?: string;
+  actionTaken: string;
+  outcome: "RESOLVED" | "UNRESOLVED";
+  likelihood: number;
+  impact: number;
+  removeIds?: number[];
+};
 
 export function EditResult({
   reportId,
@@ -403,9 +468,7 @@ export function EditResult({
         return editResult(fd);
       }}
     >
-      <p className="mt-0 text-xs text-ink-muted">
-        แก้ข้อมูลอย่างเดียว ไม่เปลี่ยนสถานะเรื่องหรือคำตัดสินว่าเข้า/ไม่เข้าคณะกรรมการที่บันทึกไว้แล้ว
-      </p>
+      <p className="mt-0 text-xs text-ink-muted">แก้ข้อมูลอย่างเดียว ไม่เปลี่ยนสถานะเรื่องหรือคำตัดสินว่าเข้า/ไม่เข้าคณะกรรมการที่บันทึกไว้แล้ว</p>
       <Form.Item name="rootCause" label="สาเหตุ">
         <Input.TextArea rows={2} maxLength={5000} />
       </Form.Item>
@@ -441,7 +504,11 @@ export function EditResult({
 
 export function EditDecision({ decisionId, summary }: { decisionId: number; summary: string }) {
   return (
-    <EditModal<{ summary: string }> title="แก้ไขมติที่ประชุม" initialValues={{ summary }} onSubmit={(v) => editDecision({ decisionId, summary: v.summary })}>
+    <EditModal<{ summary: string }>
+      title="แก้ไขมติที่ประชุม"
+      initialValues={{ summary }}
+      onSubmit={(v) => editDecision({ decisionId, summary: v.summary })}
+    >
       <Form.Item name="summary" label="มติที่ประชุม" rules={[{ required: true, message: "กรุณาระบุ" }]}>
         <Input.TextArea rows={4} maxLength={5000} />
       </Form.Item>

@@ -4,20 +4,63 @@ import { Badge, Button, Empty, Popover } from "antd";
 import { Bell, CheckCheck } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useCallback, useEffect, useState, useTransition } from "react";
 import { markNotificationsRead } from "@/actions/notifications";
 import { fmtDateTime } from "@/lib/format";
 
-export type BellItem = { id: number; message: string; reportId: number | null; createdAt: string; read: boolean };
+export type BellItem = {
+  id: number;
+  message: string;
+  reportId: number | null;
+  createdAt: string;
+  read: boolean;
+};
 
-export default function NotificationBell({ unread, items }: { unread: number; items: BellItem[] }) {
+/** ดึงใหม่ทุก 30 วินาที (เฉพาะตอนแท็บเปิดอยู่) และทันทีที่กลับมาที่แท็บ */
+const POLL_MS = 30_000;
+
+type BellData = { unread: number; items: BellItem[] };
+
+export default function NotificationBell(initial: BellData) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [pending, start] = useTransition();
+  // ข้อมูลจาก server ตอนโหลดหน้า ใช้จนกว่าจะดึงครั้งแรกสำเร็จ
+  const [live, setLive] = useState<BellData | null>(null);
+  const { unread, items } = live ?? initial;
+
+  const refresh = useCallback(async () => {
+    try {
+      const res = await fetch("/api/notifications", { cache: "no-store" });
+      if (res.ok) setLive((await res.json()) as BellData);
+    } catch {
+      // เครือข่ายขัดข้องชั่วคราว ลองใหม่รอบถัดไป
+    }
+  }, []);
+
+  useEffect(() => {
+    const tick = () => {
+      if (document.visibilityState === "visible") void refresh();
+    };
+    const timer = setInterval(tick, POLL_MS);
+    document.addEventListener("visibilitychange", tick);
+    window.addEventListener("focus", tick);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
+      window.removeEventListener("focus", tick);
+    };
+  }, [refresh]);
+
+  const markRead = (ids?: number[]) =>
+    start(async () => {
+      await markNotificationsRead(ids);
+      await refresh();
+    });
 
   const openItem = (n: BellItem) => {
     setOpen(false);
-    if (!n.read) start(async () => void (await markNotificationsRead([n.id])));
+    if (!n.read) markRead([n.id]);
     router.push(n.reportId ? `/reports/${n.reportId}` : "/notifications");
   };
 
@@ -26,13 +69,7 @@ export default function NotificationBell({ unread, items }: { unread: number; it
       <div className="flex items-center justify-between border-b border-line px-3 py-2">
         <span className="font-semibold text-green-dark">การแจ้งเตือน</span>
         {unread > 0 && (
-          <Button
-            size="small"
-            type="text"
-            icon={<CheckCheck size={14} />}
-            loading={pending}
-            onClick={() => start(async () => void (await markNotificationsRead()))}
-          >
+          <Button size="small" type="text" icon={<CheckCheck size={14} />} loading={pending} onClick={() => markRead()}>
             อ่านทั้งหมด
           </Button>
         )}
@@ -64,7 +101,17 @@ export default function NotificationBell({ unread, items }: { unread: number; it
   );
 
   return (
-    <Popover content={content} trigger="click" placement="bottomRight" open={open} onOpenChange={setOpen} styles={{ container: { padding: 0 } }}>
+    <Popover
+      content={content}
+      trigger="click"
+      placement="bottomRight"
+      open={open}
+      onOpenChange={(o) => {
+        setOpen(o);
+        if (o) void refresh();
+      }}
+      styles={{ container: { padding: 0 } }}
+    >
       <Badge count={unread} size="small" offset={[-4, 4]} color="#e07a4f">
         <Button type="text" aria-label={`การแจ้งเตือน ${unread} รายการที่ยังไม่อ่าน`} icon={<Bell size={20} />} className="text-green-dark!" />
       </Badge>

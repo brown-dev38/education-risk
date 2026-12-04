@@ -1,6 +1,6 @@
 "use server";
 
-// ตั้งค่าข้อมูลพื้นฐาน (ADMIN): หมวดหมู่, หน่วยงาน, หลักสูตร, หน่วยงาน/แหล่งฝึก, ชั้นปี, รายวิชา/กิจกรรม, ผู้พบเห็นเหตุการณ์
+// ตั้งค่าข้อมูลพื้นฐาน (ADMIN): หมวดหมู่ (+ ประเด็นย่อย), หน่วยงาน, หลักสูตร, หน่วยงาน/แหล่งฝึก, ชั้นปี, รายวิชา/กิจกรรม, ผู้พบเห็นเหตุการณ์
 
 import { revalidatePath } from "next/cache";
 import { fail, int, type ActionResult } from "@/lib/action-result";
@@ -236,6 +236,72 @@ export async function deleteOption(
     }
     await prisma.lookupOption.delete({ where: { id } });
   }
+  refresh();
+  return { ok: true };
+}
+
+/* ---------------- ประเด็นย่อยของหมวดหมู่งาน ---------------- */
+
+/** เพิ่ม (id = null) หรือแก้ไขประเด็นย่อย */
+export async function saveTopic(
+  id: number | null,
+  input: { categoryId: number; name: string; active: boolean },
+): Promise<ActionResult> {
+  await requireRole("ADMIN");
+  const name = clean(input.name);
+  if (!name) return fail("กรุณาระบุชื่อประเด็นย่อย");
+  const categoryId = int(input.categoryId);
+  if (categoryId == null || !(await prisma.riskCategory.findUnique({ where: { id: categoryId } }))) {
+    return fail("ไม่พบหมวดหมู่");
+  }
+  try {
+    if (id == null) {
+      const last = await prisma.categoryTopic.findFirst({ where: { categoryId }, orderBy: { sortOrder: "desc" } });
+      await prisma.categoryTopic.create({ data: { categoryId, name, sortOrder: (last?.sortOrder ?? 0) + 1 } });
+    } else {
+      const row = await prisma.categoryTopic.findUnique({ where: { id } });
+      if (!row || row.categoryId !== categoryId) return fail("ไม่พบประเด็นย่อยนี้");
+      await prisma.categoryTopic.update({ where: { id }, data: { name, active: !!input.active } });
+    }
+  } catch (e) {
+    if (duplicate(e)) return fail(`มีประเด็นย่อย "${name}" ในหมวดนี้แล้ว`);
+    console.error(e);
+    return fail("บันทึกไม่สำเร็จ");
+  }
+  refresh();
+  return { ok: true };
+}
+
+/** เลื่อนลำดับประเด็นย่อยภายในหมวดเดียวกัน */
+export async function moveTopic(id: number, dir: -1 | 1): Promise<ActionResult> {
+  await requireRole("ADMIN");
+  const row = await prisma.categoryTopic.findUnique({ where: { id } });
+  if (!row) return fail("ไม่พบประเด็นย่อยนี้");
+  const list = await prisma.categoryTopic.findMany({
+    where: { categoryId: row.categoryId },
+    orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
+    select: { id: true },
+  });
+  const i = list.findIndex((o) => o.id === id);
+  const j = i + dir;
+  if (j < 0 || j >= list.length) return { ok: true };
+  [list[i], list[j]] = [list[j], list[i]];
+  await prisma.$transaction(
+    list.map((o, idx) => prisma.categoryTopic.update({ where: { id: o.id }, data: { sortOrder: idx + 1 } })),
+  );
+  refresh();
+  return { ok: true };
+}
+
+/** ลบได้เฉพาะประเด็นย่อยที่ยังไม่มีเรื่องใช้ ถ้าใช้แล้วให้ปิดใช้งานแทน */
+export async function deleteTopic(id: number): Promise<ActionResult> {
+  await requireRole("ADMIN");
+  const row = await prisma.categoryTopic.findUnique({ where: { id }, include: { _count: { select: { reports: true } } } });
+  if (!row) return fail("ไม่พบประเด็นย่อยนี้");
+  if (row._count.reports > 0) {
+    return fail(`"${row.name}" ถูกใช้ใน ${row._count.reports} เรื่องแล้ว จึงลบไม่ได้ ให้ปิดใช้งานแทน`);
+  }
+  await prisma.categoryTopic.delete({ where: { id } });
   refresh();
   return { ok: true };
 }

@@ -33,6 +33,7 @@ export async function GET(req: Request) {
     { header: "เลขที่", key: "code", width: 15 },
     { header: "หัวข้อ", key: "title", width: 45 },
     { header: "หมวดหมู่", key: "category", width: 28 },
+    { header: "ประเด็นย่อย", key: "topic", width: 28 },
     { header: "วันที่เกิดเหตุ", key: "occurredAt", width: 16, style: { numFmt: "dd/mm/yyyy hh:mm" } },
     { header: "หลักสูตร", key: "program", width: 22 },
     { header: "หน่วยงานหรือแหล่งฝึก", key: "site", width: 26 },

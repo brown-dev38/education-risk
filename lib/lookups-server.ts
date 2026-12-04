@@ -36,3 +36,21 @@ export async function readReportDetails(
   }
   return { ok: true, text, yearLevelIds };
 }
+
+/**
+ * ประเด็นย่อย (ไม่บังคับ) ต้องอยู่ในหมวดที่เลือกและยังใช้งานอยู่
+ * ยกเว้นค่าเดิมของเรื่อง (`keepId`) ที่ถูกปิดใช้งานภายหลัง
+ */
+export async function readTopic(
+  fd: FormData,
+  categoryId: number,
+  keepId: number | null = null,
+): Promise<{ ok: true; topicId: number | null } | { ok: false; error: string }> {
+  const topicId = int(fd.get("topicId"));
+  if (topicId == null) return { ok: true, topicId: null };
+  const t = await prisma.categoryTopic.findUnique({ where: { id: topicId } });
+  if (!t || t.categoryId !== categoryId || (!t.active && t.id !== keepId)) {
+    return { ok: false, error: "ไม่พบประเด็นย่อยที่เลือกในหมวดหมู่นี้" };
+  }
+  return { ok: true, topicId };
+}

@@ -1,7 +1,7 @@
 "use client";
 
 import { Radio, Tooltip } from "antd";
-import { IMPACT_SCALE, LIKELIHOOD_SCALE } from "@/lib/risk";
+import { useRiskScale } from "@/components/risk-scales-context";
 
 /** เลือกระดับ 1–5 พร้อมคำอธิบายเกณฑ์ (docs/DESIGN.md ข้อ 5.1–5.2) */
 export default function RiskScalePicker({
@@ -13,7 +13,8 @@ export default function RiskScalePicker({
   value?: number;
   onChange?: (v: number) => void;
 }) {
-  const scale = kind === "likelihood" ? LIKELIHOOD_SCALE : IMPACT_SCALE;
+  // ข้อความแต่ละระดับตั้งค่าได้ที่ ตั้งค่าข้อมูลพื้นฐาน → คำอธิบายระดับ 1–5
+  const scale = useRiskScale(kind);
   const selected = scale.find((s) => s.value === value);
   return (
     <div>

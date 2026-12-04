@@ -34,6 +34,7 @@ export type ExportRow = {
   code: string;
   title: string;
   category: string;
+  topic: string;
   occurredAt: Date;
   createdAt: Date;
   location: string;
@@ -76,6 +77,7 @@ export async function getExportData(user: CurrentUser, f: ExportFilters) {
       take: 5000,
       include: {
         category: true,
+        topic: { select: { name: true } },
         department: true,
         yearLevels: { select: { name: true }, orderBy: { sortOrder: "asc" } },
         risk: { select: { code: true, title: true } },
@@ -96,6 +98,7 @@ export async function getExportData(user: CurrentUser, f: ExportFilters) {
       code: r.code,
       title: r.title,
       category: r.category.name,
+      topic: r.topic?.name ?? "",
       occurredAt: r.occurredAt,
       createdAt: r.createdAt,
       location: r.location ?? "",

@@ -5,24 +5,30 @@ import { ArrowLeft, Eye, FileText, Gavel, Paperclip, Siren } from "lucide-react"
 import Link from "next/link";
 import { useState } from "react";
 import RiskBadge from "@/components/risk-badge";
+import { useRiskScale } from "@/components/risk-scales-context";
 import StatusBadge from "@/components/status-badge";
 import { STATUS_META } from "@/lib/constants";
 import { fmtDate, fmtDateTime, fmtSize, isOverdue } from "@/lib/format";
 import { emptyLookups, type LookupOptions } from "@/lib/lookups";
 import type { RegisterRow, ReportDetail } from "@/lib/queries";
-import { IMPACT_SCALE, TRIGGER_LABEL, type CommitteeTrigger, type RiskSettings } from "@/lib/risk";
+import { TRIGGER_LABEL, type CommitteeTrigger, type RiskSettings } from "@/lib/risk";
 import { availableTransitions, type ReportStatus, type Role } from "@/lib/workflow";
 import { CloseReferralForm } from "./closing-forms";
 import FlowSteps, { currentStep, MAIN_STEPS, REFERRAL_STEPS } from "./flow-steps";
 import { EditClosing, EditDecision, EditReferral, EditReportInfo, EditResult, EditScreening } from "./step-edit-modals";
 import { RecordResultForm } from "./handling-forms";
 import ReassignButton from "./reassign-button";
-import ReferForm from "./refer-form";
 import ScreeningForm from "./screening-form";
+import DeleteReportButton from "./delete-report-button";
 import UrgentControls from "./urgent-controls";
 
 type Option = { id: number; name: string };
-export type DetailExtras = { recurrenceNow: number; accept: string; maxFiles: number; lookups?: LookupOptions };
+export type DetailExtras = {
+  recurrenceNow: number;
+  accept: string;
+  maxFiles: number;
+  lookups?: LookupOptions;
+};
 
 /** ใครต้องทำอะไรต่อ ในแต่ละสถานะ */
 const WAITING_FOR: Record<ReportStatus, string> = {
@@ -80,9 +86,12 @@ export default function ReportDetailView({
             </div>
             <h2 className="m-0 mt-1 text-xl font-semibold text-green-dark">{report.title}</h2>
           </div>
-          {screener && report.status !== "CLOSED" && (
-            <UrgentControls reportId={report.id} isUrgent={report.isUrgent} acknowledged={!!report.urgentAckAt} />
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {screener && report.status !== "CLOSED" && (
+              <UrgentControls reportId={report.id} isUrgent={report.isUrgent} acknowledged={!!report.urgentAckAt} />
+            )}
+            {viewer.roles.includes("ADMIN") && <DeleteReportButton reportId={report.id} code={report.code} />}
+          </div>
         </div>
       </div>
 
@@ -93,9 +102,7 @@ export default function ReportDetailView({
           icon={<Siren size={18} />}
           title="เหตุเร่งด่วน"
           description={
-            report.urgentAckAt
-              ? `รับทราบเมื่อ ${fmtDateTime(report.urgentAckAt)}`
-              : "ยังไม่มีผู้รับทราบ — ช่วยเหลือหน้างานและแจ้งผู้รับผิดชอบทันที"
+            report.urgentAckAt ? `รับทราบเมื่อ ${fmtDateTime(report.urgentAckAt)}` : "ยังไม่มีผู้รับทราบ — ช่วยเหลือหน้างานและแจ้งผู้รับผิดชอบทันที"
           }
         />
       )}
@@ -179,7 +186,11 @@ export default function ReportDetailView({
                       <span className="text-ink-muted">ยังไม่ผูก</span>
                     ),
                   },
-                  { key: "level", label: "ระดับล่าสุด", children: <RiskBadge score={latest?.score} /> },
+                  {
+                    key: "level",
+                    label: "ระดับล่าสุด",
+                    children: <RiskBadge score={latest?.score} />,
+                  },
                   {
                     key: "dept",
                     label: "หน่วยงาน",
@@ -204,9 +215,23 @@ export default function ReportDetailView({
                       "—"
                     ),
                   },
-                  ...(report.screeningNote ? [{ key: "note", label: "หมายเหตุคัดกรอง", children: report.screeningNote }] : []),
+                  ...(report.screeningNote
+                    ? [
+                        {
+                          key: "note",
+                          label: "หมายเหตุคัดกรอง",
+                          children: report.screeningNote,
+                        },
+                      ]
+                    : []),
                   ...(report.closedAt
-                    ? [{ key: "closed", label: "ปิดเรื่อง", children: `${fmtDateTime(report.closedAt)} · ${report.closingSummary ?? ""}` }]
+                    ? [
+                        {
+                          key: "closed",
+                          label: "ปิดเรื่อง",
+                          children: `${fmtDateTime(report.closedAt)} · ${report.closingSummary ?? ""}`,
+                        },
+                      ]
                     : []),
                 ]}
               />
@@ -214,7 +239,8 @@ export default function ReportDetailView({
                 <div className="mt-4 rounded-lg bg-mint p-3 text-sm">
                   <div className="font-medium text-green-dark">ส่งต่อภายนอก: {report.referral.organization}</div>
                   <div className="text-ink-muted">
-                    {report.referral.letterNo ? `หนังสือ ${report.referral.letterNo} · ` : ""}ส่งเมื่อ {fmtDate(report.referral.sentAt)}
+                    {report.referral.letterNo ? `หนังสือ ${report.referral.letterNo} · ` : ""}
+                    ส่งเมื่อ {fmtDate(report.referral.sentAt)}
                     {report.referral.respondedAt && ` · ตอบกลับ ${fmtDate(report.referral.respondedAt)}`}
                   </div>
                 </div>
@@ -325,7 +351,26 @@ function NextStep({
               />
             ),
           },
-          { key: "refer", label: "ส่งต่อภายนอก", children: <ReferForm reportId={report.id} /> },
+          {
+            key: "refer",
+            label: "ส่งต่อภายนอก",
+            children: (
+              <ScreeningForm
+                mode="refer"
+                report={{
+                  id: report.id,
+                  title: report.title,
+                  description: report.description,
+                  categoryId: report.categoryId,
+                  reportedSeverity: report.reportedSeverity,
+                }}
+                register={register}
+                categories={categories}
+                departments={departments}
+                settings={settings}
+              />
+            ),
+          },
         ]}
       />
     );
@@ -378,6 +423,7 @@ function NextStep({
 /* ---------------- ดูข้อมูลย้อนหลังทีละขั้น (ADMIN / SECRETARY / COMMITTEE) ---------------- */
 
 function ReportInfo({ report }: { report: ReportDetail }) {
+  const impactScale = useRiskScale("impact");
   return (
     <>
       <Descriptions
@@ -386,26 +432,71 @@ function ReportInfo({ report }: { report: ReportDetail }) {
         items={[
           { key: "title", label: "หัวข้อ", children: report.title },
           { key: "cat", label: "หมวดหมู่", children: report.category.name },
-          { key: "at", label: "วันที่เกิดเหตุ", children: fmtDateTime(report.occurredAt) },
+          ...(report.topic
+            ? [
+                {
+                  key: "topic",
+                  label: "ประเด็นย่อย",
+                  children: report.topic.name,
+                },
+              ]
+            : []),
+          {
+            key: "at",
+            label: "วันที่เกิดเหตุ",
+            children: fmtDateTime(report.occurredAt),
+          },
           { key: "program", label: "หลักสูตร", children: report.program || "—" },
-          { key: "year", label: "ชั้นปี", children: report.yearLevels.map((y) => y.name).join(", ") || "—" },
-          { key: "site", label: "หน่วยงานหรือแหล่งฝึก", children: report.site || "—" },
-          { key: "course", label: "รายวิชาหรือกิจกรรม", children: report.course || "—" },
-          { key: "witness", label: "ผู้พบเห็นเหตุการณ์", children: report.witness || "—" },
+          {
+            key: "year",
+            label: "ชั้นปี",
+            children: report.yearLevels.map((y) => y.name).join(", ") || "—",
+          },
+          {
+            key: "site",
+            label: "หน่วยงานหรือแหล่งฝึก",
+            children: report.site || "—",
+          },
+          {
+            key: "course",
+            label: "รายวิชาหรือกิจกรรม",
+            children: report.course || "—",
+          },
+          {
+            key: "witness",
+            label: "ผู้พบเห็นเหตุการณ์",
+            children: report.witness || "—",
+          },
           {
             key: "severity",
             label: "ความรุนแรงเบื้องต้น (ผู้รายงาน)",
-            children: report.reportedSeverity ? `${report.reportedSeverity} — ${IMPACT_SCALE[report.reportedSeverity - 1]?.label ?? ""}` : "—",
+            children: report.reportedSeverity
+              ? `${report.reportedSeverity} — ${impactScale[report.reportedSeverity - 1]?.label ?? ""}`
+              : "—",
           },
-          { key: "loc", label: "สถานที่เพิ่มเติม", children: report.location || "—" },
+          {
+            key: "loc",
+            label: "สถานที่เพิ่มเติม",
+            children: report.location || "—",
+          },
           {
             key: "rep",
             label: "ผู้รายงาน",
             children: report.reporter ? report.reporter.name : <span className="text-ink-muted">ไม่เปิดเผย</span>,
           },
-          { key: "created", label: "วันที่รายงาน", children: fmtDateTime(report.createdAt) },
+          {
+            key: "created",
+            label: "วันที่รายงาน",
+            children: fmtDateTime(report.createdAt),
+          },
           ...(report.isAnonymous && report.reporter
-            ? [{ key: "anon", label: "การเปิดเผย", children: <Tag>ไม่เปิดเผยต่อคณะกรรมการ</Tag> }]
+            ? [
+                {
+                  key: "anon",
+                  label: "การเปิดเผย",
+                  children: <Tag>ไม่เปิดเผยต่อคณะกรรมการ</Tag>,
+                },
+              ]
             : []),
         ]}
       />
@@ -485,8 +576,18 @@ function StepView(props: {
           categories={
             props.categories.some((c) => c.id === report.categoryId)
               ? props.categories
-              : [...props.categories, { id: report.categoryId, name: `${report.category.name} (ปิดใช้งาน)` }]
-          } lookups={extras.lookups ?? emptyLookups()} attachments={fileItems("SUBMITTED")} accept={extras.accept} />
+              : [
+                  ...props.categories,
+                  {
+                    id: report.categoryId,
+                    name: `${report.category.name} (ปิดใช้งาน)`,
+                  },
+                ]
+          }
+          lookups={extras.lookups ?? emptyLookups()}
+          attachments={fileItems("SUBMITTED")}
+          accept={extras.accept}
+        />
       );
     }
   } else if (referred && step === 1) {
@@ -500,14 +601,60 @@ function StepView(props: {
             { key: "org", label: "หน่วยงานภายนอก", children: r.organization },
             { key: "no", label: "เลขที่หนังสือ", children: r.letterNo || "—" },
             { key: "sent", label: "วันที่ส่ง", children: fmtDate(r.sentAt) },
-            { key: "resp", label: "วันที่ตอบกลับ", children: r.respondedAt ? fmtDate(r.respondedAt) : "ยังไม่ตอบกลับ" },
+            {
+              key: "resp",
+              label: "วันที่ตอบกลับ",
+              children: r.respondedAt ? fmtDate(r.respondedAt) : "ยังไม่ตอบกลับ",
+            },
             ...(r.outcome ? [{ key: "out", label: "ผลจากภายนอก", children: r.outcome }] : []),
+            {
+              key: "risk",
+              label: "ทะเบียน",
+              children: report.risk ? (
+                <Link href={`/risk-register/${report.risk.id}`}>
+                  {report.risk.code} · {report.risk.title}
+                </Link>
+              ) : (
+                "—"
+              ),
+            },
+            {
+              key: "init",
+              label: "ประเมินเบื้องต้น",
+              children: initial ? (
+                <span>
+                  {initial.likelihood} × {initial.impact} = <RiskBadge score={initial.score} />
+                </span>
+              ) : (
+                "—"
+              ),
+            },
           ]}
         />
         {isCurrent && <div className="mt-4 border-t border-line pt-4">{nextStep}</div>}
       </>
     );
-    if (canEdit) edit = <EditReferral reportId={report.id} referral={r} />;
+    if (canEdit) {
+      edit = (
+        <span className="flex gap-2">
+          <EditScreening
+            assessmentOnly
+            reportId={report.id}
+            register={props.register}
+            departments={props.departments}
+            initial={{
+              riskId: report.riskId,
+              likelihood: initial?.likelihood,
+              impact: initial?.impact,
+              departmentId: report.departmentId,
+              dueDate: report.dueDate,
+              screeningNote: report.screeningNote,
+            }}
+          />
+          <EditReferral reportId={report.id} referral={r} />
+        </span>
+      );
+    }
   } else if (step === 1) {
     if (isCurrent) {
       body = nextStep;
@@ -539,9 +686,21 @@ function StepView(props: {
                 "—"
               ),
             },
-            { key: "dept", label: "หน่วยงาน", children: report.department?.name ?? "—" },
-            { key: "due", label: "กำหนดเสร็จ", children: report.dueDate ? fmtDate(report.dueDate) : "—" },
-            { key: "note", label: "หมายเหตุคัดกรอง", children: report.screeningNote || "—" },
+            {
+              key: "dept",
+              label: "หน่วยงาน",
+              children: report.department?.name ?? "—",
+            },
+            {
+              key: "due",
+              label: "กำหนดเสร็จ",
+              children: report.dueDate ? fmtDate(report.dueDate) : "—",
+            },
+            {
+              key: "note",
+              label: "หมายเหตุคัดกรอง",
+              children: report.screeningNote || "—",
+            },
           ]}
         />
       );
@@ -639,8 +798,16 @@ function StepView(props: {
         column={1}
         size="small"
         items={[
-          { key: "at", label: "ปิดเมื่อ", children: report.closedAt ? fmtDateTime(report.closedAt) : "—" },
-          { key: "sum", label: "สรุปผล", children: <span className="whitespace-pre-wrap">{report.closingSummary || "—"}</span> },
+          {
+            key: "at",
+            label: "ปิดเมื่อ",
+            children: report.closedAt ? fmtDateTime(report.closedAt) : "—",
+          },
+          {
+            key: "sum",
+            label: "สรุปผล",
+            children: <span className="whitespace-pre-wrap">{report.closingSummary || "—"}</span>,
+          },
         ]}
       />
     );

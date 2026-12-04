@@ -1,6 +1,6 @@
 "use client";
 
-import { Button, Card, Checkbox, Col, DatePicker, Form, Input, Row, Select, Steps, Switch, Upload } from "antd";
+import { Button, Card, Checkbox, Col, DatePicker, Form, Input, Row, Steps, Switch, Upload } from "antd";
 import type { UploadFile } from "antd";
 import { Paperclip, ShieldCheck, Siren } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -8,6 +8,7 @@ import { useState } from "react";
 import toast from "react-hot-toast";
 import dayjs, { type Dayjs } from "dayjs";
 import { submitReport } from "@/actions/reports";
+import CategoryFields, { type CategoryOption } from "@/components/reports/category-fields";
 import LookupFields from "@/components/reports/lookup-fields";
 import RiskScalePicker from "@/components/risk-scale-picker";
 import { appendDetails, type LookupOptions, type ReportDetailValues } from "@/lib/lookups";
@@ -15,6 +16,7 @@ import { appendDetails, type LookupOptions, type ReportDetailValues } from "@/li
 type FormValues = {
   title: string;
   categoryId: number;
+  topicId?: number | null;
   occurredAt: Dayjs;
   location?: string;
   description: string;
@@ -32,7 +34,7 @@ export default function ReportForm({
   accept,
   maxFiles,
 }: {
-  categories: { id: number; name: string }[];
+  categories: CategoryOption[];
   lookups: LookupOptions;
   accept: string;
   maxFiles: number;
@@ -47,6 +49,7 @@ export default function ReportForm({
     const fd = new FormData();
     fd.set("title", v.title);
     fd.set("categoryId", String(v.categoryId));
+    fd.set("topicId", v.topicId != null ? String(v.topicId) : "");
     fd.set("occurredAt", v.occurredAt.toISOString());
     fd.set("location", v.location ?? "");
     fd.set("reportedSeverity", String(v.reportedSeverity));
@@ -65,6 +68,10 @@ export default function ReportForm({
         return;
       }
       toast.success(`ส่งรายงานแล้ว เลขที่ ${res.code}`);
+      // Next.js เก็บ state ของหน้าที่เคยเปิดไว้ กลับมาหน้านี้อีกครั้งจะยังเห็นค่าเดิม จึงล้างฟอร์มเอง
+      form.resetFields();
+      form.setFieldValue("occurredAt", dayjs());
+      setFiles([]);
       router.push(`/reports/${res.id}`);
     } catch {
       toast.error("ส่งรายงานไม่สำเร็จ (ไฟล์อาจใหญ่เกินไป) กรุณาลองใหม่");
@@ -98,15 +105,7 @@ export default function ReportForm({
               </Form.Item>
 
               <Row gutter={16}>
-                <Col xs={24} md={12}>
-                  <Form.Item name="categoryId" label="หมวดหมู่" rules={[{ required: true, message: "กรุณาเลือกหมวดหมู่" }]}>
-                    <Select
-                      placeholder="เลือกหมวดหมู่"
-                      options={categories.map((c) => ({ value: c.id, label: c.name }))}
-                      showSearch={{ optionFilterProp: "label" }}
-                    />
-                  </Form.Item>
-                </Col>
+                <CategoryFields categories={categories} />
                 <Col xs={24} md={12}>
                   <Form.Item
                     name="occurredAt"
@@ -217,7 +216,7 @@ export default function ReportForm({
         </Col>
 
         <Col xs={24} lg={8}>
-          <div className="flex flex-col gap-5 lg:sticky lg:top-[104px]">
+          <div className="flex flex-col gap-5 lg:sticky lg:top-26">
             <Card title="หลังส่งรายงาน">
               <Steps
                 orientation="vertical"

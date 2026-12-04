@@ -4,7 +4,7 @@ import OptionsView, { type OptionRow } from "@/components/admin/options-view";
 import { getCurrentUser, hasRole } from "@/lib/auth";
 import { LOOKUP_KINDS, OPTION_TABS, TEXT_FIELD, TEXT_KINDS, type LookupKind, type OptionTab } from "@/lib/lookups";
 import { prisma } from "@/lib/prisma";
-import { getRiskSettings } from "@/lib/settings";
+import { getRiskScales, getRiskSettings } from "@/lib/settings";
 
 export const metadata: Metadata = { title: "ตั้งค่าข้อมูลพื้นฐาน" };
 
@@ -13,10 +13,13 @@ export default async function OptionsPage({ searchParams }: { searchParams: Prom
   if (!hasRole(me, "ADMIN")) redirect("/dashboard");
   const { tab } = await searchParams;
 
-  const [categories, departments, lookups, settings, ...textUsage] = await Promise.all([
+  const [categories, departments, lookups, settings, scales, ...textUsage] = await Promise.all([
     prisma.riskCategory.findMany({
       orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
-      include: { _count: { select: { reports: true, risks: true } } },
+      include: {
+        _count: { select: { reports: true, risks: true } },
+        topics: { orderBy: [{ sortOrder: "asc" }, { id: "asc" }], include: { _count: { select: { reports: true } } } },
+      },
     }),
     prisma.department.findMany({
       orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
@@ -27,6 +30,7 @@ export default async function OptionsPage({ searchParams }: { searchParams: Prom
       include: { _count: { select: { yearLevelReports: true } } },
     }),
     getRiskSettings(),
+    getRiskScales(),
     // ช่องข้อความ: นับเรื่องที่ใช้ข้อความตรงกับชื่อรายการ
     ...TEXT_KINDS.map((k) =>
       prisma.riskReport.groupBy({ by: [TEXT_FIELD[k]], where: { [TEXT_FIELD[k]]: { not: null } }, _count: { _all: true } }),
@@ -66,9 +70,11 @@ export default async function OptionsPage({ searchParams }: { searchParams: Prom
           active: c.active,
           used: c._count.reports + c._count.risks,
           departmentId: c.departmentId,
+          topics: c.topics.map((t) => ({ id: t.id, name: t.name, active: t.active, used: t._count.reports })),
         })),
       }}
       settings={settings}
+      scales={scales}
       tab={(OPTION_TABS as readonly string[]).includes(tab ?? "") ? (tab as OptionTab) : "CATEGORY"}
     />
   );

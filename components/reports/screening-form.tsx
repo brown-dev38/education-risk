@@ -6,7 +6,7 @@ import { Eye } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import toast from "react-hot-toast";
-import { screenReport } from "@/actions/reports";
+import { referReport, screenReport, type InitialAssessmentInput } from "@/actions/reports";
 import RiskBadge from "@/components/risk-badge";
 import RiskScalePicker from "@/components/risk-scale-picker";
 import { RISK_LEVEL_META } from "@/lib/constants";
@@ -27,20 +27,37 @@ type Values = {
   likelihood?: number;
   impact?: number;
   updateRegister: boolean;
+  // ส่งต่อภายนอก
+  organization?: string;
+  letterNo?: string;
+  sentAt?: Dayjs;
+  referNote?: string;
   departmentId?: number;
   dueDate: Dayjs;
   screeningNote?: string;
 };
 
-/** คัดกรอง: ผูกทะเบียน + ประเมินเบื้องต้น + มอบหมายหน่วยงาน */
+/**
+ * คัดกรอง: ผูกทะเบียน + ประเมินเบื้องต้น แล้ว
+ * - mode "assign": มอบหมายหน่วยงานภายใน
+ * - mode "refer": ส่งต่อหน่วยงานภายนอก (ยังต้องประเมิน Risk Matrix เหมือนกัน)
+ */
 export default function ScreeningForm({
+  mode = "assign",
   report,
   register,
   categories,
   departments,
   settings,
 }: {
-  report: { id: number; title: string; description: string; categoryId: number; reportedSeverity: number | null };
+  mode?: "assign" | "refer";
+  report: {
+    id: number;
+    title: string;
+    description: string;
+    categoryId: number;
+    reportedSeverity: number | null;
+  };
   register: RegisterRow[];
   categories: CategoryOption[];
   departments: Option[];
@@ -66,7 +83,8 @@ export default function ScreeningForm({
   const recurrence = riskMode === "new" ? 1 : selected ? selected.recentCount + 1 : null;
   const suggested = recurrence != null ? suggestLikelihood(recurrence, settings.recurrenceWindowDays) : null;
   const score = likelihood && impact ? likelihood * impact : null;
-  const triggers = score != null && recurrence != null ? committeeTriggers({ score, likelihood, impact, recurrenceCount: recurrence }, settings) : [];
+  const triggers =
+    score != null && recurrence != null ? committeeTriggers({ score, likelihood, impact, recurrenceCount: recurrence }, settings) : [];
 
   const onRiskChange = (id: number) => {
     const r = register.find((x) => x.id === id);
@@ -80,7 +98,37 @@ export default function ScreeningForm({
 
   const onFinish = async (v: Values) => {
     setSaving(true);
+    const assessment: InitialAssessmentInput = {
+      riskMode: v.riskMode,
+      riskId: v.riskId,
+      newRisk:
+        v.riskMode === "new"
+          ? {
+              title: v.newTitle ?? "",
+              description: v.newDescription ?? "",
+              categoryId: v.newCategoryId!,
+              ownerDepartmentId: v.newOwnerDepartmentId!,
+            }
+          : undefined,
+      likelihood: v.likelihood!,
+      impact: v.impact!,
+      updateRegister: v.riskMode === "existing" && v.updateRegister,
+    };
     try {
+      if (mode === "refer") {
+        const res = await referReport({
+          ...assessment,
+          reportId: report.id,
+          organization: v.organization ?? "",
+          letterNo: v.letterNo,
+          sentAt: (v.sentAt ?? dayjs()).toISOString(),
+          note: v.referNote,
+        });
+        if (!res.ok) return void toast.error(res.error);
+        toast.success(res.committeeWatch ? "ส่งต่อภายนอกแล้ว · ติดธงเฝ้าระวังกรรมการ" : "บันทึกการส่งต่อภายนอกแล้ว");
+        router.refresh();
+        return;
+      }
       const res = await screenReport({
         reportId: report.id,
         riskMode: v.riskMode,
@@ -123,6 +171,7 @@ export default function ScreeningForm({
         riskMode: register.length ? "existing" : "new",
         updateRegister: false,
         dueDate: dayjs().add(14, "day"),
+        sentAt: dayjs(),
         newTitle: report.title,
         newDescription: report.description,
         newCategoryId: report.categoryId,
@@ -138,7 +187,11 @@ export default function ScreeningForm({
         <Radio.Group
           optionType="button"
           options={[
-            { value: "existing", label: "เลือกรายการที่มีอยู่", disabled: register.length === 0 },
+            {
+              value: "existing",
+              label: "เลือกรายการที่มีอยู่",
+              disabled: register.length === 0,
+            },
             { value: "new", label: "เปิดรายการใหม่" },
           ]}
         />
@@ -171,8 +224,8 @@ export default function ScreeningForm({
             <div className="-mt-2 mb-4 rounded-lg bg-mint p-3 text-sm text-ink">
               ระดับปัจจุบันในทะเบียน <RiskBadge score={selected.score} /> · เจ้าของ {selected.ownerDepartment}
               <div className="mt-1 text-ink-muted">
-                เกิดใน {settings.recurrenceWindowDays} วันที่ผ่านมา {selected.recentCount} ครั้ง (รวมเรื่องนี้ = {recurrence}) ·
-                โอกาสเกิดที่ระบบเสนอ <b className="text-ink">{suggested}</b>
+                เกิดใน {settings.recurrenceWindowDays} วันที่ผ่านมา {selected.recentCount} ครั้ง (รวมเรื่องนี้ = {recurrence}) · โอกาสเกิดที่ระบบเสนอ{" "}
+                <b className="text-ink">{suggested}</b>
               </div>
             </div>
           )}
@@ -192,7 +245,10 @@ export default function ScreeningForm({
           <Col xs={24} md={12}>
             <Form.Item name="newCategoryId" label="หมวดหมู่" rules={[{ required: true, message: "กรุณาเลือก" }]}>
               <Select
-                options={categories.map((c) => ({ value: c.id, label: c.name }))}
+                options={categories.map((c) => ({
+                  value: c.id,
+                  label: c.name,
+                }))}
                 onChange={(id: number) => {
                   const dept = deptOfCategory(id);
                   if (dept != null) form.setFieldValue("newOwnerDepartmentId", dept);
@@ -201,14 +257,13 @@ export default function ScreeningForm({
             </Form.Item>
           </Col>
           <Col xs={24} md={12}>
-            <Form.Item
-              name="newOwnerDepartmentId"
-              label="หน่วยงานเจ้าของความเสี่ยง"
-              rules={[{ required: true, message: "กรุณาเลือก" }]}
-            >
+            <Form.Item name="newOwnerDepartmentId" label="หน่วยงานเจ้าของความเสี่ยง" rules={[{ required: true, message: "กรุณาเลือก" }]}>
               <Select
                 showSearch={{ optionFilterProp: "label" }}
-                options={departments.map((d) => ({ value: d.id, label: d.name }))}
+                options={departments.map((d) => ({
+                  value: d.id,
+                  label: d.name,
+                }))}
                 onChange={(id) => !form.getFieldValue("departmentId") && form.setFieldValue("departmentId", id)}
               />
             </Form.Item>
@@ -247,7 +302,11 @@ export default function ScreeningForm({
           icon={<Eye size={16} />}
           className="mb-4!"
           title="จะติดธงเฝ้าระวังกรรมการ"
-          description={`เข้าเกณฑ์: ${triggers.map((t) => TRIGGER_LABEL[t]).join(", ")} — หน่วยงานยังแก้ไขก่อนตาม flowchart และเรื่องจะแสดงในวาระกรรมการล่วงหน้า`}
+          description={
+            mode === "refer"
+              ? `เข้าเกณฑ์: ${triggers.map((t) => TRIGGER_LABEL[t]).join(", ")} — หน่วยงานภายนอกยังดำเนินการตามปกติ และเรื่องจะแสดงในหน้าวาระกรรมการ (เฝ้าระวังล่วงหน้า)`
+              : `เข้าเกณฑ์: ${triggers.map((t) => TRIGGER_LABEL[t]).join(", ")} — หน่วยงานยังแก้ไขก่อนตาม flowchart และเรื่องจะแสดงในวาระกรรมการล่วงหน้า`
+          }
         />
       )}
       {riskMode === "existing" && selected && (
@@ -256,37 +315,67 @@ export default function ScreeningForm({
         </Form.Item>
       )}
 
-      <h4 className="m-0 mt-2 mb-2 text-sm font-semibold text-green-dark">3. มอบหมายหน่วยงาน</h4>
-      <Row gutter={16}>
-        <Col xs={24} md={14}>
-          <Form.Item
-            name="departmentId"
-            label="หน่วยงานรับผิดชอบ"
-            rules={[{ required: true, message: "กรุณาเลือกหน่วยงาน" }]}
-            extra={categoryDept != null ? "เลือกให้ตามหมวดหมู่ของเรื่อง เปลี่ยนได้" : undefined}
-          >
-            <Select
-              showSearch={{ optionFilterProp: "label" }}
-              placeholder="เลือกหน่วยงาน"
-              options={deptOptions(departments)}
-            />
+      {mode === "refer" ? (
+        <>
+          <h4 className="m-0 mt-2 mb-2 text-sm font-semibold text-green-dark">3. ส่งต่อหน่วยงานภายนอก</h4>
+          <p className="mt-0 text-sm text-ink-muted">
+            ใช้เมื่อเรื่องอยู่นอกอำนาจของคณะ เช่น ต้องส่งให้โรงพยาบาลหรือหน่วยงานของมหาวิทยาลัย ระบบจะติดตามจนได้รับผลตอบกลับ
+          </p>
+          <Form.Item name="organization" label="หน่วยงานภายนอก" rules={[{ required: true, whitespace: true, message: "กรุณาระบุหน่วยงาน" }]}>
+            <Input maxLength={200} />
           </Form.Item>
-        </Col>
-        <Col xs={24} md={10}>
-          <Form.Item name="dueDate" label="กำหนดเสร็จ" rules={[{ required: true, message: "กรุณาระบุ" }]}>
-            <DatePicker format="D MMM BBBB" className="w-full" disabledDate={(d) => d.isBefore(dayjs(), "day")} />
+          <Row gutter={16}>
+            <Col xs={24} md={12}>
+              <Form.Item name="letterNo" label="เลขที่หนังสือ">
+                <Input maxLength={100} />
+              </Form.Item>
+            </Col>
+            <Col xs={24} md={12}>
+              <Form.Item name="sentAt" label="วันที่ส่ง" rules={[{ required: true, message: "กรุณาระบุ" }]}>
+                <DatePicker format="D MMM BBBB" className="w-full" />
+              </Form.Item>
+            </Col>
+          </Row>
+          <Form.Item name="referNote" label="หมายเหตุ">
+            <Input.TextArea rows={2} maxLength={1000} />
           </Form.Item>
-        </Col>
-      </Row>
-      <Form.Item name="screeningNote" label="หมายเหตุคัดกรอง">
-        <Input.TextArea rows={2} maxLength={5000} placeholder="ข้อมูลเพิ่มเติมถึงหน่วยงาน" />
-      </Form.Item>
+          <div className="flex justify-end border-t border-line pt-4">
+            <Button type="primary" htmlType="submit" loading={saving}>
+              บันทึกการประเมินและส่งต่อภายนอก
+            </Button>
+          </div>
+        </>
+      ) : (
+        <>
+          <h4 className="m-0 mt-2 mb-2 text-sm font-semibold text-green-dark">3. มอบหมายหน่วยงาน</h4>
+          <Row gutter={16}>
+            <Col xs={24} md={14}>
+              <Form.Item
+                name="departmentId"
+                label="หน่วยงานรับผิดชอบ"
+                rules={[{ required: true, message: "กรุณาเลือกหน่วยงาน" }]}
+                extra={categoryDept != null ? "เลือกให้ตามหมวดหมู่ของเรื่อง เปลี่ยนได้" : undefined}
+              >
+                <Select showSearch={{ optionFilterProp: "label" }} placeholder="เลือกหน่วยงาน" options={deptOptions(departments)} />
+              </Form.Item>
+            </Col>
+            <Col xs={24} md={10}>
+              <Form.Item name="dueDate" label="กำหนดเสร็จ" rules={[{ required: true, message: "กรุณาระบุ" }]}>
+                <DatePicker format="D MMM BBBB" className="w-full" disabledDate={(d) => d.isBefore(dayjs(), "day")} />
+              </Form.Item>
+            </Col>
+          </Row>
+          <Form.Item name="screeningNote" label="หมายเหตุคัดกรอง">
+            <Input.TextArea rows={2} maxLength={5000} placeholder="ข้อมูลเพิ่มเติมถึงหน่วยงาน" />
+          </Form.Item>
 
-      <div className="flex justify-end border-t border-line pt-4">
-        <Button type="primary" htmlType="submit" loading={saving}>
-          บันทึกการคัดกรองและมอบหมาย
-        </Button>
-      </div>
+          <div className="flex justify-end border-t border-line pt-4">
+            <Button type="primary" htmlType="submit" loading={saving}>
+              บันทึกการคัดกรองและมอบหมาย
+            </Button>
+          </div>
+        </>
+      )}
     </Form>
   );
 }

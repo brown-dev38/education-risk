@@ -23,7 +23,12 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
   return (
     <div className="mx-auto max-w-350">
       <PageHeader title="เรื่องทั้งหมด" description={`${scope} · ${rows.length} เรื่อง`} extra={canExport(user) && <ExportButton />} />
-      <ReportTable rows={rows} showFilters emptyText="ไม่พบเรื่องตามเงื่อนไข" />
+      <ReportTable
+        rows={rows}
+        showFilters
+        emptyText="ไม่พบเรื่องตามเงื่อนไข"
+        rowActions={{ canExport: canExport(user), canDelete: hasRole(user, "ADMIN") }}
+      />
     </div>
   );
 }

@@ -91,6 +91,7 @@ export async function getReportDetail(user: CurrentUser, id: number) {
     where: { AND: [{ id }, reportScope(user)] },
     include: {
       category: true,
+      topic: { select: { id: true, name: true } },
       department: true,
       yearLevels: { select: { id: true, name: true, sortOrder: true }, orderBy: { sortOrder: "asc" } },
       reporter: { select: { id: true, name: true, email: true } },
@@ -149,7 +150,13 @@ export async function getFormOptions() {
     prisma.riskCategory.findMany({
       where: { active: true },
       orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
-      select: { id: true, name: true, departmentId: true },
+      select: {
+        id: true,
+        name: true,
+        departmentId: true,
+        // รวมที่ปิดใช้งาน เพื่อแสดงค่าเดิมของเรื่องเก่าในฟอร์มแก้ไขได้ (ฟอร์มกรองเฉพาะที่ใช้งาน)
+        topics: { orderBy: [{ sortOrder: "asc" }, { id: "asc" }], select: { id: true, name: true, active: true } },
+      },
     }),
     prisma.department.findMany({
       where: { active: true },

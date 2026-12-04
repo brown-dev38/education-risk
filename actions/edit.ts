@@ -10,7 +10,7 @@ import type { Prisma } from "@/lib/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { calcScore, committeeTriggers, isScale, levelOf } from "@/lib/risk";
 import { LOOKUP_META, TEXT_FIELD, TEXT_KINDS } from "@/lib/lookups";
-import { readReportDetails } from "@/lib/lookups-server";
+import { readReportDetails, readTopic } from "@/lib/lookups-server";
 import { getRiskSettings } from "@/lib/settings";
 import { MAX_FILES, removeFiles, saveFiles, validateFiles, type StoredFile } from "@/lib/storage";
 import { errorMessage, WorkflowError } from "@/lib/workflow-server";
@@ -111,13 +111,15 @@ export async function editReportInfo(fd: FormData): Promise<ActionResult> {
     current.yearLevels.map((y) => y.id),
   );
   if (!details.ok) return fail(details.error);
+  const topic = await readTopic(fd, data.categoryId, current.topicId);
+  if (!topic.ok) return fail(topic.error);
   const { files, removeIds } = filesFrom(fd);
 
   return withFiles(files, (stored) =>
     prisma.$transaction(async (tx) => {
       const before = await tx.riskReport.findUnique({ where: { id: reportId }, include: { yearLevels: { select: { id: true } } } });
       if (!before) throw new WorkflowError("ไม่พบเรื่องนี้");
-      const update = { ...data, ...details.text, categoryId: data.categoryId!, occurredAt: data.occurredAt! };
+      const update = { ...data, ...details.text, topicId: topic.topicId, categoryId: data.categoryId!, occurredAt: data.occurredAt! };
       const yearKey = (ids: number[]) => [...ids].sort((a, b) => a - b).join(",");
       const yearsChanged = yearKey(before.yearLevels.map((y) => y.id)) !== yearKey(details.yearLevelIds);
       await tx.riskReport.update({
@@ -139,6 +141,7 @@ export async function editReportInfo(fd: FormData): Promise<ActionResult> {
           reportedSeverity: "ความรุนแรงเบื้องต้น",
           immediateAction: "การช่วยเหลือที่ทำแล้ว",
           categoryId: "หมวดหมู่",
+          topicId: "ประเด็นย่อย",
           occurredAt: "วันที่เกิดเหตุ",
           isUrgent: "เร่งด่วน",
           isAnonymous: "การเปิดเผยตัวตน",

@@ -116,7 +116,34 @@ export const TRIGGER_LABEL: Record<CommitteeTrigger, string> = {
   UNRESOLVED: "ยุติปัญหาไม่ได้",
 };
 
-/** คำอธิบายระดับ 1–5 (ข้อ 5.1–5.2) ใช้แสดงในฟอร์มประเมิน */
+/* ---------------- คำอธิบายระดับ 1–5 (ข้อ 5.1–5.2) ---------------- */
+
+export type ScaleKind = "likelihood" | "impact";
+export type ScaleLevel = { value: number; label: string; hint: string };
+export type RiskScales = Record<ScaleKind, ScaleLevel[]>;
+
+/** key ในตาราง Setting (เก็บเป็น JSON [{label, hint}] 5 ระดับ) */
+export const SCALE_KEYS = { likelihood: "scale.likelihood", impact: "scale.impact" } as const satisfies Record<ScaleKind, string>;
+
+export const SCALE_LIMITS = { label: 40, hint: 300 } as const;
+
+/**
+ * ตรวจและแปลงค่าจาก Setting / ฟอร์ม เป็น 5 ระดับ
+ * คืน null ถ้าไม่ครบหรือผิดรูปแบบ (ผู้เรียกใช้ค่าตั้งต้นแทน)
+ */
+export function parseScale(raw: unknown): ScaleLevel[] | null {
+  if (!Array.isArray(raw) || raw.length !== 5) return null;
+  const out: ScaleLevel[] = [];
+  for (const [i, r] of raw.entries()) {
+    const label = typeof r?.label === "string" ? r.label.trim() : "";
+    const hint = typeof r?.hint === "string" ? r.hint.trim() : "";
+    if (!label || label.length > SCALE_LIMITS.label || hint.length > SCALE_LIMITS.hint) return null;
+    out.push({ value: i + 1, label, hint });
+  }
+  return out;
+}
+
+/** ค่าตั้งต้น — ADMIN แก้ข้อความได้ที่หน้าตั้งค่า (ไม่เปลี่ยนเกณฑ์ตัวเลขที่ระบบเสนอโอกาสเกิด) */
 export const LIKELIHOOD_SCALE = [
   { value: 1, label: "น้อยมาก", hint: "ไม่เคยเกิด หรือ ≤ 1 ครั้ง/ปีการศึกษา" },
   { value: 2, label: "น้อย", hint: "ประมาณ 1 ครั้ง/ภาคการศึกษา" },
@@ -132,3 +159,8 @@ export const IMPACT_SCALE = [
   { value: 4, label: "สูง", hint: "เลื่อนจบ, บาดเจ็บต้องรักษา, ไม่บรรลุ PLO, ร้องเรียนระดับมหาวิทยาลัย" },
   { value: 5, label: "รุนแรงมาก", hint: "อันตรายร้ายแรง, กระทบการรับรองหลักสูตร, ข่าวระดับประเทศ" },
 ] as const;
+
+export const DEFAULT_SCALES: RiskScales = {
+  likelihood: LIKELIHOOD_SCALE.map((l) => ({ ...l })),
+  impact: IMPACT_SCALE.map((l) => ({ ...l })),
+};
