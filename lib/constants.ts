@@ -12,6 +12,7 @@ export const STATUS_META: Record<ReportStatus, { label: string; tone: BadgeTone 
   COMMITTEE_REVIEW: { label: "รอคณะกรรมการ", tone: "error" },
   EXTERNAL_REFERRAL: { label: "ส่งต่อภายนอก", tone: "neutral" },
   CLOSED: { label: "ปิดเรื่อง", tone: "success" },
+  CANCELLED: { label: "ยกเลิก / ซ้ำ", tone: "neutral" },
 };
 
 export const STATUS_KEYS = Object.keys(STATUS_META) as ReportStatus[];

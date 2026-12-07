@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { fail, int, str, date, type ActionResult } from "@/lib/action-result";
 import { getCurrentUser, requireRole } from "@/lib/auth";
 import { buddhistYear, nextCode } from "@/lib/codes";
-import { notify, usersWithRole } from "@/lib/notify";
+import { notify, notifyDepartment, usersWithRole } from "@/lib/notify";
 import { prisma } from "@/lib/prisma";
 import { recurrenceFor } from "@/lib/recurrence";
 import { calcScore, committeeTriggers, isScale, levelOf, TRIGGER_LABEL, type RiskSettings } from "@/lib/risk";
@@ -33,7 +33,7 @@ export async function submitReport(formData: FormData): Promise<ActionResult<{ i
 
   if (!title) return fail("กรุณาระบุหัวข้อ");
   if (!description) return fail("กรุณาอธิบายเหตุการณ์");
-  if (categoryId == null) return fail("กรุณาเลือกหมวดหมู่");
+  if (categoryId == null) return fail("กรุณาเลือกหมวดความเสี่ยงหลัก");
   if (!occurredAt) return fail("กรุณาระบุวันที่เกิดเหตุ");
   if (occurredAt.getTime() > Date.now() + 5 * 60_000) return fail("วันที่เกิดเหตุต้องไม่เป็นอนาคต");
   if (!isScale(reportedSeverity)) return fail("กรุณาประเมินความรุนแรงของผลกระทบ 1–5");
@@ -41,7 +41,7 @@ export async function submitReport(formData: FormData): Promise<ActionResult<{ i
   if (fileError) return fail(fileError);
 
   const category = await prisma.riskCategory.findFirst({ where: { id: categoryId, active: true } });
-  if (!category) return fail("ไม่พบหมวดหมู่ที่เลือก");
+  if (!category) return fail("ไม่พบหมวดความเสี่ยงหลักที่เลือก");
   const details = await readReportDetails(formData);
   if (!details.ok) return fail(details.error);
   const topic = await readTopic(formData, categoryId);
@@ -241,8 +241,17 @@ export async function screenReport(input: ScreenInput): Promise<ActionResult<{ c
       const a = await recordInitialAssessment(tx, report, user, input, settings);
       committeeWatch = a.committeeWatch;
 
-      // หน่วยงานแก้ไขนอกระบบ: แจ้งผู้รายงานว่าเรื่องถูกส่งให้หน่วยงานแล้ว
+      // แจ้งผู้รายงานและสมาชิกในหน่วยงานที่ได้รับมอบหมาย
       await notify(tx, [report.reporterId], `เรื่อง ${report.code} ส่งให้${dept.name}ดำเนินการแล้ว`, report.id, user.id);
+      const urgentPrefix = report.isUrgent ? "🚨 เหตุเร่งด่วน " : "";
+      await notifyDepartment(
+        tx,
+        departmentId,
+        `${urgentPrefix}มอบหมาย ${report.code} ให้${dept.name}: ${report.title}`,
+        `${urgentPrefix}มอบหมาย ${report.code} (${report.title}) ให้${dept.name}ดำเนินการ กรุณาแจ้งผลกลับเลขานุการ`,
+        report.id,
+        user.id,
+      );
 
       return {
         note: `มอบหมาย ${dept.name} · ประเมินเบื้องต้น ${input.likelihood}×${input.impact}=${a.score}`,
@@ -315,7 +324,7 @@ export async function setUrgent(reportId: number, urgent: boolean): Promise<Acti
     await prisma.$transaction(async (tx) => {
       const report = await tx.riskReport.findUnique({ where: { id: reportId } });
       if (!report) throw new WorkflowError("ไม่พบเรื่องนี้");
-      if (report.status === "CLOSED") throw new WorkflowError("เรื่องปิดแล้ว");
+      if (report.status === "CLOSED" || report.status === "CANCELLED") throw new WorkflowError("เรื่องปิดหรือยกเลิกแล้ว");
       if (report.isUrgent === urgent) return;
       await tx.riskReport.update({
         where: { id: reportId },
@@ -325,6 +334,20 @@ export async function setUrgent(reportId: number, urgent: boolean): Promise<Acti
       await tx.statusHistory.create({
         data: { reportId, from: report.status, to: report.status, actorId: user.id, note: urgent ? "ตั้งเป็นเหตุเร่งด่วน" : "ยกเลิกเหตุเร่งด่วน" },
       });
+      if (urgent) {
+        const staff = [...(await usersWithRole(tx, "SECRETARY")), ...(await usersWithRole(tx, "ADMIN"))];
+        await notify(tx, staff, `🚨 เหตุเร่งด่วน ${report.code}: ${report.title}`, report.id, user.id);
+        if (report.departmentId != null) {
+          await notifyDepartment(
+            tx,
+            report.departmentId,
+            `🚨 เหตุเร่งด่วน ${report.code}: ${report.title}`,
+            `🚨 เหตุเร่งด่วน ${report.code} (${report.title}) กรุณาดำเนินการทันทีและแจ้งผลกลับเลขานุการ`,
+            report.id,
+            user.id,
+          );
+        }
+      }
     });
   } catch (e) {
     return fail(errorMessage(e));
@@ -377,6 +400,79 @@ export async function reassignDepartment(input: { reportId: number; departmentId
       await tx.statusHistory.create({
         data: { reportId: report.id, from: report.status, to: "IN_PROGRESS", actorId: user.id, note: `เปลี่ยนหน่วยงานเป็น ${dept.name}: ${reason}` },
       });
+      const urgentPrefix = report.isUrgent ? "🚨 เหตุเร่งด่วน " : "";
+      await notifyDepartment(
+        tx,
+        departmentId,
+        `${urgentPrefix}โอนงาน ${report.code} ให้${dept.name}: ${report.title}`,
+        `${urgentPrefix}โอนงาน ${report.code} (${report.title}) ให้${dept.name}ดำเนินการ (${reason})`,
+        report.id,
+        user.id,
+      );
+    });
+  } catch (e) {
+    return fail(errorMessage(e));
+  }
+  revalidatePath("/", "layout");
+  return { ok: true };
+}
+
+/* ------------------------------------------------------------------ */
+/* ยกเลิก / รวมเรื่องซ้ำ (SECRETARY, ADMIN) — คงประวัติ audit trail   */
+/* ------------------------------------------------------------------ */
+
+export async function searchDuplicateTargets(excludeId: number, query: string) {
+  await requireRole("SECRETARY", "ADMIN");
+  const q = query.trim().slice(0, 100);
+  const rows = await prisma.riskReport.findMany({
+    where: {
+      id: { not: excludeId },
+      status: { not: "CANCELLED" },
+      ...(q ? { OR: [{ code: { contains: q } }, { title: { contains: q } }] } : {}),
+    },
+    orderBy: { createdAt: "desc" },
+    take: 20,
+    select: { id: true, code: true, title: true, status: true },
+  });
+  return rows;
+}
+
+export async function cancelReport(input: {
+  reportId: number;
+  reason: string;
+  duplicateOfId?: number | null;
+}): Promise<ActionResult> {
+  const user = await requireRole("SECRETARY", "ADMIN");
+  const reason = input.reason?.trim().slice(0, 5000) ?? "";
+  const duplicateOfId = input.duplicateOfId != null ? int(input.duplicateOfId) : null;
+  if (!reason) return fail("กรุณาระบุเหตุผลในการยกเลิกหรือรวมเรื่องซ้ำ");
+  if (duplicateOfId === input.reportId) return fail("ไม่สามารถรวมซ้ำกับเรื่องตัวเองได้");
+
+  try {
+    await transition(input.reportId, "cancel", user, async (tx, report) => {
+      let duplicateCode: string | null = null;
+      if (duplicateOfId != null) {
+        const target = await tx.riskReport.findUnique({
+          where: { id: duplicateOfId },
+          select: { id: true, code: true, status: true },
+        });
+        if (!target || target.status === "CANCELLED") {
+          throw new WorkflowError("ไม่พบเรื่องหลักที่ต้องการรวมซ้ำ หรือเรื่องนั้นถูกยกเลิกแล้ว");
+        }
+        duplicateCode = target.code;
+      }
+
+      const summary = duplicateCode ? `รวมเรื่องซ้ำกับ ${duplicateCode}: ${reason}` : `ยกเลิกเรื่อง: ${reason}`;
+      await notify(tx, [report.reporterId], `${report.code} ${summary}`, report.id, user.id);
+
+      return {
+        note: summary,
+        data: {
+          duplicateOfId,
+          closingSummary: summary,
+          closedAt: new Date(),
+        },
+      };
     });
   } catch (e) {
     return fail(errorMessage(e));

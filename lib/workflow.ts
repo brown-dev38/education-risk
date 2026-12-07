@@ -3,11 +3,12 @@
 
 export type Role = "USER" | "SECRETARY" | "COMMITTEE" | "ADMIN";
 
-export type ReportStatus = "SUBMITTED" | "IN_PROGRESS" | "COMMITTEE_REVIEW" | "EXTERNAL_REFERRAL" | "CLOSED";
+export type ReportStatus = "SUBMITTED" | "IN_PROGRESS" | "COMMITTEE_REVIEW" | "EXTERNAL_REFERRAL" | "CLOSED" | "CANCELLED";
 
 export type TransitionKey =
   | "assign"
   | "refer"
+  | "cancel"
   | "resultClose"
   | "resultCommittee"
   | "closeCommittee"
@@ -25,6 +26,7 @@ export type Transition = {
 export const TRANSITIONS: readonly Transition[] = [
   { key: "assign", from: "SUBMITTED", to: "IN_PROGRESS", roles: ["SECRETARY", "ADMIN"], label: "คัดกรองและมอบหมาย" },
   { key: "refer", from: "SUBMITTED", to: "EXTERNAL_REFERRAL", roles: ["SECRETARY", "ADMIN"], label: "ส่งต่อภายนอก" },
+  { key: "cancel", from: "SUBMITTED", to: "CANCELLED", roles: ["SECRETARY", "ADMIN"], label: "ยกเลิก / รวมเรื่องซ้ำ" },
   { key: "resultClose", from: "IN_PROGRESS", to: "CLOSED", roles: ["SECRETARY", "ADMIN"], label: "บันทึกผลการแก้ไขและปิดเรื่อง" },
   {
     key: "resultCommittee",

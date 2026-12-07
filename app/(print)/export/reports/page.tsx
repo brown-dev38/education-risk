@@ -93,9 +93,10 @@ export default async function PrintReportsPage({ searchParams }: { searchParams:
           <tr>
             <th>รหัส</th>
             <th>ความเสี่ยง</th>
-            <th>หน่วยงานเจ้าของ</th>
-            <th>L×I</th>
-            <th>ระดับ</th>
+            <th>หน่วยงานรับผิดชอบ</th>
+            <th>ก่อนมาตรการ</th>
+            <th>คงเหลือหลังประเมิน</th>
+            <th>กำหนดทบทวน</th>
             <th>สถานะ</th>
             <th>เหตุการณ์</th>
           </tr>
@@ -106,13 +107,19 @@ export default async function PrintReportsPage({ searchParams }: { searchParams:
               <td className="whitespace-nowrap">{r.code}</td>
               <td>
                 {r.title}
-                <div className="text-[11px] text-ink-muted">{r.category}</div>
+                <div className="text-[11px] text-ink-muted">
+                  {r.category}
+                  {r.program && ` · ${r.program}`}
+                </div>
               </td>
               <td>{r.owner}</td>
               <td className="whitespace-nowrap">
-                {r.likelihood}×{r.impact}={r.score}
+                {r.level} ({r.likelihood}×{r.impact}={r.score})
               </td>
-              <td>{r.level}</td>
+              <td className="whitespace-nowrap">
+                {r.residualScore != null ? `${r.residualLevel} (${r.residualLikelihood}×${r.residualImpact}=${r.residualScore})` : "—"}
+              </td>
+              <td className="whitespace-nowrap">{fmtDate(r.reviewDueAt)}</td>
               <td>{r.status}</td>
               <td className="text-right">{r.reports}</td>
             </tr>

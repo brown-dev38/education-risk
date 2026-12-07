@@ -1,6 +1,6 @@
 "use server";
 
-// ตั้งค่าข้อมูลพื้นฐาน (ADMIN): หมวดหมู่ (+ ประเด็นย่อย), หน่วยงาน, หลักสูตร, หน่วยงาน/แหล่งฝึก, ชั้นปี, รายวิชา/กิจกรรม, ผู้พบเห็นเหตุการณ์
+// ตั้งค่าข้อมูลพื้นฐาน (ADMIN): หมวดความเสี่ยงหลัก (+ ประเด็นย่อย), หน่วยงาน, หลักสูตร, หน่วยงาน/แหล่งฝึก, ชั้นปี, รายวิชา/กิจกรรม, ผู้พบเห็นเหตุการณ์
 
 import { revalidatePath } from "next/cache";
 import { fail, int, type ActionResult } from "@/lib/action-result";
@@ -8,7 +8,7 @@ import { requireRole } from "@/lib/auth";
 import { isLookupKind, LOOKUP_META, type LookupKind } from "@/lib/lookups";
 import { prisma } from "@/lib/prisma";
 
-/** ชนิดในหน้าตั้งค่า: ข้อมูลพื้นฐาน 5 ชนิด + หมวดหมู่ (RiskCategory) + หน่วยงาน (Department) */
+/** ชนิดในหน้าตั้งค่า: ข้อมูลพื้นฐาน 5 ชนิด + หมวดความเสี่ยงหลัก (RiskCategory) + หน่วยงาน (Department) */
 export type OptionKind = LookupKind | "CATEGORY" | "DEPARTMENT";
 
 /** รหัสหน่วยงาน (ใช้ภายใน ไม่แสดงผล) สร้างอัตโนมัติ: D001, D002, ... */
@@ -37,7 +37,7 @@ function refresh() {
 
 const duplicate = (e: unknown) => (e as { code?: string }).code === "P2002";
 
-/** เพิ่ม (id = null) หรือแก้ไขชื่อ/สถานะใช้งาน (หมวดหมู่: + หน่วยงานรับผิดชอบตั้งต้น) */
+/** เพิ่ม (id = null) หรือแก้ไขชื่อ/สถานะใช้งาน (หมวดความเสี่ยงหลัก: + หน่วยงานรับผิดชอบตั้งต้น) */
 export async function saveOption(
   id: number | null,
   input: { kind: OptionKind; name: string; active: boolean; departmentId?: number | null },
@@ -47,7 +47,7 @@ export async function saveOption(
   if (!name) return fail("กรุณาระบุชื่อ");
   const label =
     input.kind === "CATEGORY"
-      ? "หมวดหมู่"
+      ? "หมวดความเสี่ยงหลัก"
       : input.kind === "DEPARTMENT"
         ? "หน่วยงาน"
         : isLookupKind(input.kind)
@@ -187,7 +187,7 @@ export async function moveOption(
 
 /**
  * ลบรายการ
- * - หน่วยงาน / หมวดหมู่ / ชั้นปี: ลบได้เฉพาะที่ยังไม่มีเรื่องใดใช้ ถ้าใช้แล้วให้ปิดใช้งานแทน
+ * - หน่วยงาน / หมวดความเสี่ยงหลัก / ชั้นปี: ลบได้เฉพาะที่ยังไม่มีเรื่องใดใช้ ถ้าใช้แล้วให้ปิดใช้งานแทน
  * - ช่องข้อความ (หลักสูตร แหล่งฝึก รายวิชา ผู้พบเห็น): ลบได้เสมอ เรื่องเก่ายังเก็บข้อความเดิม
  */
 export async function deleteOption(
@@ -240,7 +240,7 @@ export async function deleteOption(
   return { ok: true };
 }
 
-/* ---------------- ประเด็นย่อยของหมวดหมู่งาน ---------------- */
+/* ---------------- ประเด็นย่อยของหมวดความเสี่ยงหลัก ---------------- */
 
 /** เพิ่ม (id = null) หรือแก้ไขประเด็นย่อย */
 export async function saveTopic(
@@ -252,7 +252,7 @@ export async function saveTopic(
   if (!name) return fail("กรุณาระบุชื่อประเด็นย่อย");
   const categoryId = int(input.categoryId);
   if (categoryId == null || !(await prisma.riskCategory.findUnique({ where: { id: categoryId } }))) {
-    return fail("ไม่พบหมวดหมู่");
+    return fail("ไม่พบหมวดความเสี่ยงหลัก");
   }
   try {
     if (id == null) {

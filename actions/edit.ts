@@ -100,7 +100,7 @@ export async function editReportInfo(fd: FormData): Promise<ActionResult> {
   };
   if (reportId == null) return fail("ไม่พบเรื่อง");
   if (!data.title || !data.description) return fail("กรุณาระบุหัวข้อและรายละเอียด");
-  if (data.categoryId == null) return fail("กรุณาเลือกหมวดหมู่");
+  if (data.categoryId == null) return fail("กรุณาเลือกหมวดความเสี่ยงหลัก");
   if (!data.occurredAt) return fail("กรุณาระบุวันที่เกิดเหตุ");
   // เรื่องเก่าที่ยังไม่มีความรุนแรง เว้นว่างได้ ถ้าระบุต้องเป็น 1–5
   if (data.reportedSeverity != null && !isScale(data.reportedSeverity)) return fail("ความรุนแรงต้องเป็น 1–5");
@@ -140,7 +140,7 @@ export async function editReportInfo(fd: FormData): Promise<ActionResult> {
           ...Object.fromEntries(TEXT_KINDS.map((k) => [TEXT_FIELD[k], LOOKUP_META[k].label])),
           reportedSeverity: "ความรุนแรงเบื้องต้น",
           immediateAction: "การช่วยเหลือที่ทำแล้ว",
-          categoryId: "หมวดหมู่",
+          categoryId: "หมวดความเสี่ยงหลัก",
           topicId: "ประเด็นย่อย",
           occurredAt: "วันที่เกิดเหตุ",
           isUrgent: "เร่งด่วน",
@@ -347,7 +347,7 @@ export async function editClosing(input: { reportId: number; closingSummary: str
     await prisma.$transaction(async (tx) => {
       const r = await tx.riskReport.findUnique({ where: { id: input.reportId } });
       if (!r) throw new WorkflowError("ไม่พบเรื่องนี้");
-      if (r.status !== "CLOSED") throw new WorkflowError("เรื่องนี้ยังไม่ปิด");
+      if (r.status !== "CLOSED" && r.status !== "CANCELLED") throw new WorkflowError("เรื่องนี้ยังไม่ปิด");
       await tx.riskReport.update({ where: { id: r.id }, data: { closingSummary } });
       await logEdit(tx, r.id, user, "ปิดเรื่อง", r.closingSummary !== closingSummary ? ["สรุปผล"] : []);
     });

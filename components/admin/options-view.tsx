@@ -13,14 +13,14 @@ import StatusBadge from "@/components/status-badge";
 import { LOOKUP_KINDS, LOOKUP_META, TEXT_KINDS, type OptionTab } from "@/lib/lookups";
 import { SCALE_LIMITS, SETTING_LIMITS, type RiskScales, type RiskSettings, type ScaleKind } from "@/lib/risk";
 
-/** departmentId: เฉพาะหมวดหมู่ = หน่วยงานรับผิดชอบตั้งต้น */
+/** departmentId: เฉพาะหมวดความเสี่ยงหลัก = หน่วยงานรับผิดชอบตั้งต้น */
 export type TopicRow = {
   id: number;
   name: string;
   active: boolean;
   used: number;
 };
-/** departmentId, topics: เฉพาะหมวดหมู่ */
+/** departmentId, topics: เฉพาะหมวดความเสี่ยงหลัก */
 export type OptionRow = {
   id: number;
   name: string;
@@ -44,9 +44,9 @@ function deptOptions(departments: OptionRow[], current?: number | null): DeptOpt
 
 const KIND_META: Record<OptionKind, { label: string; example: string; hint: string }> = {
   CATEGORY: {
-    label: "หมวดหมู่งาน",
+    label: "หมวดความเสี่ยงหลัก",
     example: "เช่น หลักสูตรและการจัดการเรียนการสอน",
-    hint: 'ผู้รายงานต้องเลือก 1 หมวดหมู่ และเลือกประเด็นย่อยของหมวดได้ (ไม่บังคับ) กดปุ่ม "… ประเด็น" เพื่อจัดการประเด็นย่อย · หน่วยงานรับผิดชอบของหมวดจะถูกเลือกให้อัตโนมัติตอนคัดกรอง (เลขานุการเปลี่ยนได้) · ลบได้เฉพาะหมวดที่ยังไม่มีเรื่องหรือรายการทะเบียนใช้ ถ้าใช้แล้วให้ปิดใช้งานแทน',
+    hint: 'ผู้รายงานต้องเลือก 1 หมวดความเสี่ยงหลัก และเลือกประเด็นย่อยของหมวดได้ (ไม่บังคับ) กดปุ่ม "… ประเด็น" เพื่อจัดการประเด็นย่อย · หน่วยงานรับผิดชอบของหมวดจะถูกเลือกให้อัตโนมัติตอนคัดกรอง (เลขานุการเปลี่ยนได้) · ลบได้เฉพาะหมวดที่ยังไม่มีเรื่องหรือรายการทะเบียนใช้ ถ้าใช้แล้วให้ปิดใช้งานแทน',
   },
   DEPARTMENT: {
     label: "หน่วยงาน",
@@ -298,11 +298,11 @@ function OptionTable({ kind, rows, departments }: { kind: OptionKind; rows: Opti
   );
 }
 
-/* ---------------- ประเด็นย่อยของหมวดหมู่ ---------------- */
+/* ---------------- ประเด็นย่อยของหมวดความเสี่ยงหลัก ---------------- */
 
 type ExpandIconProps<R> = React.ComponentProps<NonNullable<NonNullable<TableProps<R>["components"]>["ExpandIcon"]>>;
 
-/** ปุ่มขยายแถวหมวดหมู่ (antd 6: components.ExpandIcon) แสดงจำนวนประเด็นย่อยที่ใช้งาน */
+/** ปุ่มขยายแถวหมวดความเสี่ยงหลัก (antd 6: components.ExpandIcon) แสดงจำนวนประเด็นย่อยที่ใช้งาน */
 function TopicExpandIcon(props: ExpandIconProps<OptionRow>) {
   // type "all" = ปุ่มขยายทุกแถวที่หัวคอลัมน์ ไม่ใช้
   if (props.type !== "row") return null;
@@ -397,7 +397,7 @@ function TopicTable({ category }: { category: OptionRow }) {
           ))}
         </ul>
       ) : (
-        <div className="text-sm text-ink-muted">ยังไม่มีประเด็นย่อย ผู้รายงานจะเลือกได้เฉพาะหมวดหมู่</div>
+        <div className="text-sm text-ink-muted">ยังไม่มีประเด็นย่อย ผู้รายงานจะเลือกได้เฉพาะหมวดความเสี่ยงหลัก</div>
       )}
       {editing && <EditTopicModal key={editing.id} categoryId={category.id} row={editing} onClose={() => setEditing(null)} />}
     </div>

@@ -22,7 +22,7 @@ const PIPELINE: { label: string; statuses: ReportStatus[] }[] = [
 const VIEW_META: Record<MatrixView, { label: string; hint: string }> = {
   open: { label: "ยังไม่ปิด", hint: "คะแนนล่าสุดของเรื่องที่ยังไม่ปิด — สิ่งที่ต้องจัดการตอนนี้" },
   all: { label: "ทุกเรื่อง", hint: "รวมเรื่องที่ปิดแล้ว ใช้คะแนนล่าสุดของแต่ละเรื่อง (หลังแก้ไขถ้ามี)" },
-  register: { label: "ทะเบียน", hint: "ระดับปัจจุบันของรายการทะเบียนที่ใช้งาน (ไม่กรองตามปี)" },
+  register: { label: "ทะเบียน", hint: "ระดับล่าสุดของรายการทะเบียนที่ใช้งาน: ระดับคงเหลือ ถ้าประเมินแล้ว ไม่เช่นนั้นใช้ระดับก่อนมาตรการ (ไม่กรองตามปี)" },
 };
 
 export default function DashboardView({ data }: { data: DashboardData }) {
@@ -41,7 +41,8 @@ export default function DashboardView({ data }: { data: DashboardData }) {
   const count = (s: ReportStatus) => data.statusCounts[s] ?? 0;
   const total = Object.values(data.statusCounts).reduce((a, b) => a + (b ?? 0), 0);
   const closed = count("CLOSED");
-  const open = total - closed;
+  const cancelled = count("CANCELLED");
+  const open = total - closed - cancelled;
   const committee = count("COMMITTEE_REVIEW");
   const pipeline = PIPELINE.map((p) => ({ ...p, count: p.statuses.reduce((s, st) => s + count(st), 0) }));
   const maxStage = Math.max(1, ...pipeline.map((p) => p.count));
@@ -96,7 +97,11 @@ export default function DashboardView({ data }: { data: DashboardData }) {
         <StatTile
           label="ปิดเรื่องแล้ว"
           value={closed}
-          hint={total ? `${Math.round((closed / total) * 100)}% ของทั้งหมด` : "—"}
+          hint={
+            total
+              ? `${Math.round((closed / total) * 100)}% ของทั้งหมด${cancelled ? ` · ยกเลิก ${cancelled}` : ""}`
+              : "—"
+          }
           icon={<CheckCircle2 size={20} />}
           tone="green"
         />
@@ -199,7 +204,7 @@ export default function DashboardView({ data }: { data: DashboardData }) {
                             {frequent && <span className="text-error-text"> · เกิดซ้ำบ่อย</span>}
                           </div>
                         </div>
-                        <RiskBadge score={r.score} />
+                        <RiskBadge score={r.latestScore} />
                       </li>
                     );
                   })}

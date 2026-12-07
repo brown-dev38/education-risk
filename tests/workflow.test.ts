@@ -17,13 +17,14 @@ describe("ตาราง transition", () => {
       "EXTERNAL_REFERRAL->CLOSED",
       "IN_PROGRESS->CLOSED",
       "IN_PROGRESS->COMMITTEE_REVIEW",
+      "SUBMITTED->CANCELLED",
       "SUBMITTED->EXTERNAL_REFERRAL",
       "SUBMITTED->IN_PROGRESS",
     ]);
   });
 
-  it("CLOSED ไม่มีทางออก", () => {
-    assert.equal(TRANSITIONS.filter((t) => t.from === "CLOSED").length, 0);
+  it("CLOSED และ CANCELLED ไม่มีทางออก", () => {
+    assert.equal(TRANSITIONS.filter((t) => t.from === "CLOSED" || t.from === "CANCELLED").length, 0);
   });
 
   it("ไม่มีทางลัดจาก SUBMITTED เข้าคณะกรรมการ (หน่วยงานแก้ไขก่อนเสมอ)", () => {
@@ -36,6 +37,7 @@ describe("สิทธิ์", () => {
     for (const a of [secretary, admin]) {
       assert.ok(checkTransition("assign", at("SUBMITTED"), a).ok);
       assert.ok(checkTransition("refer", at("SUBMITTED"), a).ok);
+      assert.ok(checkTransition("cancel", at("SUBMITTED"), a).ok);
     }
   });
 
@@ -89,6 +91,10 @@ describe("เส้นทางเต็มตาม flowchart", () => {
 
   it("ส่งต่อภายนอก → ปิด", () => {
     assert.equal(walk(["refer", "closeReferral"], secretary), "CLOSED");
+  });
+
+  it("ยกเลิก / รวมเรื่องซ้ำ → CANCELLED", () => {
+    assert.equal(walk(["cancel"], secretary), "CANCELLED");
   });
 
   it("ADMIN ทำได้ครบทุกเส้นทางเหมือนเลขานุการ", () => {

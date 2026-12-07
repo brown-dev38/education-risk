@@ -67,7 +67,7 @@ export async function listReports(user: CurrentUser, filters: ReportFilters & { 
       filters.mine ? { reporterId: user.id } : reportScope(user),
       filters.status ? { status: filters.status } : {},
       filters.from || filters.to ? { occurredAt: { ...(filters.from ? { gte: filters.from } : {}), ...(filters.to ? { lte: filters.to } : {}) } } : {},
-      filters.urgent ? { isUrgent: true, status: { not: "CLOSED" } } : {},
+      filters.urgent ? { isUrgent: true, status: { notIn: ["CLOSED", "CANCELLED"] } } : {},
       filters.q ? { OR: [{ code: { contains: filters.q } }, { title: { contains: filters.q } }] } : {},
     ],
   };
@@ -96,6 +96,7 @@ export async function getReportDetail(user: CurrentUser, id: number) {
       yearLevels: { select: { id: true, name: true, sortOrder: true }, orderBy: { sortOrder: "asc" } },
       reporter: { select: { id: true, name: true, email: true } },
       risk: { include: { ownerDepartment: true } },
+      duplicateOf: { select: { id: true, code: true, title: true } },
       referral: true,
       actions: { orderBy: { round: "asc" }, include: { createdBy: { select: { name: true } } } },
       decisions: { orderBy: { id: "asc" }, include: { meeting: { select: { id: true, meetingNo: true, meetingDate: true } } } },
@@ -118,8 +119,14 @@ export async function getReportDetail(user: CurrentUser, id: number) {
       assessments: [],
       screeningNote: null,
       committeeWatch: false,
+      duplicateOf: report.duplicateOf ? { id: 0, code: report.duplicateOf.code, title: "" } : null,
       attachments: report.attachments.filter((a) => a.uploadedById === user.id),
-      history: report.history.map((h) => ({ ...h, note: h.to === "CLOSED" ? report.closingSummary : null, actorId: 0, actor: { name: "" } })),
+      history: report.history.map((h) => ({
+        ...h,
+        note: h.to === "CLOSED" || h.to === "CANCELLED" ? report.closingSummary : null,
+        actorId: 0,
+        actor: { name: "" },
+      })),
     };
   }
 
@@ -177,11 +184,25 @@ export type RegisterRow = {
   categoryId: number;
   ownerDepartment: string;
   ownerDepartmentId: number;
+  program: string | null;
+  riskNature: string | null;
+  /** ระดับก่อนมาตรการ */
   likelihood: number;
   impact: number;
   score: number;
+  /** ระดับคงเหลือหลังประเมินหรือทบทวน */
+  residualLikelihood: number | null;
+  residualImpact: number | null;
+  residualScore: number | null;
+  /** ระดับล่าสุด = คงเหลือ ถ้าประเมินแล้ว ไม่เช่นนั้น = ก่อนมาตรการ (ใช้กับ Risk Matrix / ตัวกรองระดับ) */
+  latestLikelihood: number;
+  latestImpact: number;
+  latestScore: number;
   status: "ACTIVE" | "MONITORING" | "RETIRED";
   controls: string | null;
+  extraMeasures: string | null;
+  indicators: string | null;
+  reviewDueAt: string | null;
   totalReports: number;
   recentCount: number;
   reviewedAt: string | null;
@@ -194,10 +215,14 @@ export async function listRegister(opts: { activeOnly?: boolean } = {}) {
   const [risks, recent] = await Promise.all([
     prisma.riskRegister.findMany({
       where: opts.activeOnly ? { status: { not: "RETIRED" } } : {},
-      include: { category: true, ownerDepartment: true, _count: { select: { reports: true } } },
+      include: { category: true, ownerDepartment: true, _count: { select: { reports: { where: { status: { not: "CANCELLED" } } } } } },
       orderBy: [{ currentScore: "desc" }, { code: "asc" }],
     }),
-    prisma.riskReport.groupBy({ by: ["riskId"], where: { riskId: { not: null }, occurredAt: { gte: since } }, _count: true }),
+    prisma.riskReport.groupBy({
+      by: ["riskId"],
+      where: { riskId: { not: null }, status: { not: "CANCELLED" }, occurredAt: { gte: since } },
+      _count: true,
+    }),
   ]);
   const recentBy = new Map(recent.map((r) => [r.riskId, r._count]));
   const rows: RegisterRow[] = risks.map((r) => ({
@@ -209,15 +234,27 @@ export async function listRegister(opts: { activeOnly?: boolean } = {}) {
     categoryId: r.categoryId,
     ownerDepartment: r.ownerDepartment.name,
     ownerDepartmentId: r.ownerDepartmentId,
+    program: r.program,
+    riskNature: r.riskNature,
     likelihood: r.currentLikelihood,
     impact: r.currentImpact,
     score: r.currentScore,
+    residualLikelihood: r.residualLikelihood,
+    residualImpact: r.residualImpact,
+    residualScore: r.residualScore,
+    ...(r.residualLikelihood != null && r.residualImpact != null && r.residualScore != null
+      ? { latestLikelihood: r.residualLikelihood, latestImpact: r.residualImpact, latestScore: r.residualScore }
+      : { latestLikelihood: r.currentLikelihood, latestImpact: r.currentImpact, latestScore: r.currentScore }),
     status: r.status,
     controls: r.controls,
+    extraMeasures: r.extraMeasures,
+    indicators: r.indicators,
+    reviewDueAt: r.reviewDueAt?.toISOString() ?? null,
     totalReports: r._count.reports,
     recentCount: recentBy.get(r.id) ?? 0,
     reviewedAt: r.reviewedAt?.toISOString() ?? null,
   }));
+  rows.sort((a, b) => b.latestScore - a.latestScore || a.code.localeCompare(b.code));
   return { rows, settings };
 }
 
@@ -250,7 +287,7 @@ export async function listCommitteeBoard() {
   const [agenda, watch] = await Promise.all([
     prisma.riskReport.findMany({ where: { status: "COMMITTEE_REVIEW" }, select: listSelect, orderBy: listOrder }),
     prisma.riskReport.findMany({
-      where: { committeeWatch: true, status: { notIn: ["COMMITTEE_REVIEW", "CLOSED"] } },
+      where: { committeeWatch: true, status: { notIn: ["COMMITTEE_REVIEW", "CLOSED", "CANCELLED"] } },
       select: listSelect,
       orderBy: listOrder,
     }),
@@ -315,7 +352,18 @@ export async function getMeetingDetail(id: number) {
               status: true,
               isUrgent: true,
               department: { select: { id: true, name: true } },
-              risk: { select: { id: true, code: true, title: true } },
+              risk: {
+                select: {
+                  id: true,
+                  code: true,
+                  title: true,
+                  status: true,
+                  extraMeasures: true,
+                  indicators: true,
+                  reviewDueAt: true,
+                  ownerDepartment: { select: { name: true } },
+                },
+              },
               actions: { orderBy: { round: "desc" }, take: 1, select: { round: true, outcome: true, actionTaken: true } },
               assessments: {
                 where: { stage: "RESIDUAL" },
@@ -355,7 +403,7 @@ export async function getDashboard(user: CurrentUser, opts: { view?: MatrixView;
   const year = opts.year ?? null;
   // ปีที่เลือกกรองเฉพาะตัวเลขสรุปและ matrix; รายการงาน (เร่งด่วน เกินกำหนด ล่าสุด) ไม่กรอง
   const period: Prisma.RiskReportWhereInput = year ? { occurredAt: yearRange(year) } : {};
-  const open: Prisma.RiskReportWhereInput = { status: { not: "CLOSED" } };
+  const open: Prisma.RiskReportWhereInput = { status: { notIn: ["CLOSED", "CANCELLED"] } };
   const matrixWhere: Prisma.RiskReportWhereInput = view === "all" ? period : { AND: [period, open] };
   const now = new Date();
   const none = Promise.resolve([] as never[]);
@@ -380,7 +428,10 @@ export async function getDashboard(user: CurrentUser, opts: { view?: MatrixView;
     staff ? listRegister({ activeOnly: true }) : null,
     prisma.riskReport.aggregate({ _min: { occurredAt: true }, _max: { occurredAt: true } }),
     view === "register"
-      ? prisma.riskRegister.findMany({ where: { status: { not: "RETIRED" } }, select: { currentLikelihood: true, currentImpact: true } })
+      ? prisma.riskRegister.findMany({
+          where: { status: { not: "RETIRED" } },
+          select: { currentLikelihood: true, currentImpact: true, residualLikelihood: true, residualImpact: true },
+        })
       : Promise.resolve([]),
   ]);
 
@@ -401,7 +452,11 @@ export async function getDashboard(user: CurrentUser, opts: { view?: MatrixView;
     cell.clear();
     unassessed = 0;
     for (const r of registerMatrix) {
-      const k = `${r.currentLikelihood}-${r.currentImpact}`;
+      // ใช้ระดับคงเหลือ ถ้าประเมินแล้ว
+      const k =
+        r.residualLikelihood != null && r.residualImpact != null
+          ? `${r.residualLikelihood}-${r.residualImpact}`
+          : `${r.currentLikelihood}-${r.currentImpact}`;
       cell.set(k, (cell.get(k) ?? 0) + 1);
     }
   }
@@ -417,7 +472,7 @@ export async function getDashboard(user: CurrentUser, opts: { view?: MatrixView;
   const topRecurring = register
     ? register.rows
         .filter((r) => r.recentCount > 0)
-        .sort((a, b) => b.recentCount - a.recentCount || b.score - a.score)
+        .sort((a, b) => b.recentCount - a.recentCount || b.latestScore - a.latestScore)
         .slice(0, 5)
     : null;
 

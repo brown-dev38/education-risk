@@ -30,7 +30,7 @@ export function reportSections(r: ReportDetail, scales: RiskScales): ExportSecti
       ["เลขที่", r.code],
       ["หัวข้อ", r.title],
       ["สถานะ", STATUS_META[r.status].label],
-      ["หมวดหมู่", r.category.name],
+      ["หมวดความเสี่ยงหลัก", r.category.name],
       ["ประเด็นย่อย", dash(r.topic?.name)],
       ["วันที่เกิดเหตุ", fmtDateTime(r.occurredAt)],
       ["วันที่รายงาน", fmtDateTime(r.createdAt)],
@@ -121,6 +121,15 @@ export function reportSections(r: ReportDetail, scales: RiskScales): ExportSecti
       rows: [
         ["วันที่ปิด", r.closedAt ? fmtDateTime(r.closedAt) : "—"],
         ["สรุปผล", dash(r.closingSummary)],
+      ],
+    });
+  } else if (r.status === "CANCELLED") {
+    sections.push({
+      title: "ยกเลิก / รวมเรื่องซ้ำ",
+      rows: [
+        ["วันที่ยกเลิก", r.closedAt ? fmtDateTime(r.closedAt) : "—"],
+        ...(r.duplicateOf ? [["รวมซ้ำกับเรื่อง", `${r.duplicateOf.code} ${r.duplicateOf.title}`] as [string, string]] : []),
+        ["เหตุผล", dash(r.closingSummary)],
       ],
     });
   }

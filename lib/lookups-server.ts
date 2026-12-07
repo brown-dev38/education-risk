@@ -50,7 +50,7 @@ export async function readTopic(
   if (topicId == null) return { ok: true, topicId: null };
   const t = await prisma.categoryTopic.findUnique({ where: { id: topicId } });
   if (!t || t.categoryId !== categoryId || (!t.active && t.id !== keepId)) {
-    return { ok: false, error: "ไม่พบประเด็นย่อยที่เลือกในหมวดหมู่นี้" };
+    return { ok: false, error: "ไม่พบประเด็นย่อยที่เลือกในหมวดความเสี่ยงหลักนี้" };
   }
   return { ok: true, topicId };
 }

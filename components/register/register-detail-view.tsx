@@ -9,7 +9,8 @@ import RiskMatrix from "@/components/dashboard/risk-matrix";
 import RiskBadge from "@/components/risk-badge";
 import StatusBadge from "@/components/status-badge";
 import { STATUS_META } from "@/lib/constants";
-import { fmtDate } from "@/lib/format";
+import { fmtDate, isOverdue } from "@/lib/format";
+import { emptyLookups, type LookupOptions } from "@/lib/lookups";
 import type { RegisterRow } from "@/lib/queries";
 import type { RiskSettings } from "@/lib/risk";
 import type { ReportStatus } from "@/lib/workflow";
@@ -35,6 +36,7 @@ export default function RegisterDetailView({
   canEdit,
   categories,
   departments,
+  lookups = emptyLookups(),
 }: {
   row: RegisterRow;
   reports: LinkedReport[];
@@ -42,6 +44,7 @@ export default function RegisterDetailView({
   canEdit: boolean;
   categories: Option[];
   departments: Option[];
+  lookups?: LookupOptions;
 }) {
   const [open, setOpen] = useState(false);
   const frequent = row.recentCount >= settings.recurrenceThreshold;
@@ -124,11 +127,21 @@ export default function RegisterDetailView({
               column={{ xs: 1, md: 2 }}
               size="small"
               items={[
-                { key: "cat", label: "หมวดหมู่", children: row.category },
-                { key: "own", label: "หน่วยงานเจ้าของ", children: row.ownerDepartment },
+                { key: "cat", label: "หมวดความเสี่ยงหลัก", children: row.category },
+                { key: "prog", label: "หลักสูตร", children: row.program || "—" },
+                { key: "own", label: "หน่วยงานรับผิดชอบ", children: row.ownerDepartment },
+                {
+                  key: "due",
+                  label: "กำหนดทบทวน",
+                  children: (
+                    <span className={row.status !== "RETIRED" && isOverdue(row.reviewDueAt) ? "font-semibold text-error-text" : ""}>
+                      {fmtDate(row.reviewDueAt)}
+                    </span>
+                  ),
+                },
                 {
                   key: "lvl",
-                  label: "ระดับปัจจุบัน",
+                  label: "ระดับก่อนมาตรการ",
                   children: (
                     <span>
                       <RiskBadge score={row.score} />{" "}
@@ -137,6 +150,21 @@ export default function RegisterDetailView({
                       </span>
                     </span>
                   ),
+                },
+                {
+                  key: "res",
+                  label: "ระดับคงเหลือหลังประเมิน",
+                  children:
+                    row.residualScore == null ? (
+                      <span className="text-ink-muted">ยังไม่ประเมิน</span>
+                    ) : (
+                      <span>
+                        <RiskBadge score={row.residualScore} />{" "}
+                        <span className="text-xs text-ink-muted">
+                          ({row.residualLikelihood} × {row.residualImpact})
+                        </span>
+                      </span>
+                    ),
                 },
                 {
                   key: "rec",
@@ -155,15 +183,27 @@ export default function RegisterDetailView({
               <div className="mb-1 font-medium text-green-dark">รายละเอียด</div>
               <p className="m-0 whitespace-pre-wrap text-ink">{row.description}</p>
             </div>
-            <div className="mt-4 text-sm">
-              <div className="mb-1 font-medium text-green-dark">มาตรการควบคุมที่มีอยู่</div>
-              <p className="m-0 whitespace-pre-wrap text-ink">{row.controls || <span className="text-ink-muted">ยังไม่ระบุ</span>}</p>
-            </div>
+            {(
+              [
+                ["ลักษณะความเสี่ยงและผลกระทบที่อาจเกิด", row.riskNature],
+                ["มาตรการควบคุมที่มีอยู่", row.controls],
+                ["มาตรการเพิ่มเติม", row.extraMeasures],
+                ["ตัวชี้วัดหรือวิธีติดตาม", row.indicators],
+              ] as const
+            ).map(([label, value]) => (
+              <div key={label} className="mt-4 text-sm">
+                <div className="mb-1 font-medium text-green-dark">{label}</div>
+                <p className="m-0 whitespace-pre-wrap text-ink">{value || <span className="text-ink-muted">ยังไม่ระบุ</span>}</p>
+              </div>
+            ))}
           </Card>
         </Col>
         <Col xs={24} xl={9}>
           <Card title="ตำแหน่งบน Risk Matrix" className="h-full">
-            <RiskMatrix counts={[]} highlight={[row.likelihood, row.impact]} unit="รายการ" />
+            <RiskMatrix counts={[]} highlight={[row.latestLikelihood, row.latestImpact]} unit="รายการ" />
+            <div className="mt-2 text-xs text-ink-muted">
+              {row.residualScore != null ? "ตำแหน่งตามระดับคงเหลือหลังประเมิน" : "ตำแหน่งตามระดับก่อนมาตรการ (ยังไม่ประเมินระดับคงเหลือ)"}
+            </div>
           </Card>
         </Col>
       </Row>
@@ -180,7 +220,14 @@ export default function RegisterDetailView({
       </Card>
 
       {canEdit && (
-        <RiskFormModal open={open} initial={row} onClose={() => setOpen(false)} categories={categories} departments={departments} />
+        <RiskFormModal
+          open={open}
+          initial={row}
+          onClose={() => setOpen(false)}
+          categories={categories}
+          departments={departments}
+          programs={lookups.PROGRAM}
+        />
       )}
     </div>
   );

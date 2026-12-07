@@ -22,6 +22,7 @@ enum ReportStatus {
   COMMITTEE_REVIEW
   EXTERNAL_REFERRAL
   CLOSED
+  CANCELLED
 }
 
 enum RiskLevel {
@@ -130,7 +131,7 @@ model RiskCategory {
   topics  CategoryTopic[]
 }
 
-/// ประเด็นย่อยของหมวดหมู่งาน ผู้รายงานเลือกได้หลังเลือกหมวด (ไม่บังคับ)
+/// ประเด็นย่อยของหมวดความเสี่ยงหลัก ผู้รายงานเลือกได้หลังเลือกหมวด (ไม่บังคับ)
 model CategoryTopic {
   id         Int          @id @default(autoincrement())
   categoryId Int
@@ -147,23 +148,38 @@ model CategoryTopic {
 
 /// ทะเบียนความเสี่ยง: 1 รายการ = 1 ความเสี่ยงที่ระบุแล้ว หลายเหตุการณ์ผูกเข้าได้
 model RiskRegister {
-  id                Int            @id @default(autoincrement())
-  code              String         @unique // RR-2569-001
-  title             String
-  description       String         @db.Text
-  categoryId        Int
-  category          RiskCategory   @relation(fields: [categoryId], references: [id])
-  ownerDepartmentId Int
-  ownerDepartment   Department     @relation(fields: [ownerDepartmentId], references: [id])
-  currentLikelihood Int
-  currentImpact     Int
-  currentScore      Int
-  currentLevel      RiskLevel
-  controls          String?        @db.Text
-  status            RegisterStatus @default(ACTIVE)
-  reviewedAt        DateTime?
-  createdAt         DateTime       @default(now())
-  updatedAt         DateTime       @updatedAt
+  id                 Int            @id @default(autoincrement())
+  code               String         @unique // RR-2569-001
+  title              String
+  description        String         @db.Text
+  categoryId         Int
+  category           RiskCategory   @relation(fields: [categoryId], references: [id])
+  ownerDepartmentId  Int
+  ownerDepartment    Department     @relation(fields: [ownerDepartmentId], references: [id])
+  currentLikelihood  Int
+  currentImpact      Int
+  currentScore       Int
+  currentLevel       RiskLevel
+  controls           String?        @db.Text
+  /// หลักสูตร (ไม่บังคับ) เลือกจากรายการตั้งค่าหรือพิมพ์เอง
+  program            String?
+  /// ลักษณะความเสี่ยงและผลกระทบที่อาจเกิด
+  riskNature         String?        @db.Text
+  /// มาตรการเพิ่มเติม
+  extraMeasures      String?        @db.Text
+  /// ตัวชี้วัดหรือวิธีติดตาม
+  indicators         String?        @db.Text
+  /// วันที่กำหนดทบทวน
+  reviewDueAt        DateTime?
+  /// ระดับคงเหลือหลังประเมินหรือทบทวน (current* = ระดับก่อนมาตรการ)
+  residualLikelihood Int?
+  residualImpact     Int?
+  residualScore      Int?
+  residualLevel      RiskLevel?
+  status             RegisterStatus @default(ACTIVE)
+  reviewedAt         DateTime?
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
 
   reports RiskReport[]
 
@@ -207,6 +223,9 @@ model RiskReport {
   screeningNote    String?        @db.Text
   closingSummary   String?        @db.Text
   closedAt         DateTime?
+  duplicateOfId    Int?
+  duplicateOf      RiskReport?    @relation("ReportDuplicates", fields: [duplicateOfId], references: [id], onDelete: SetNull)
+  duplicates       RiskReport[]   @relation("ReportDuplicates")
   createdAt        DateTime       @default(now())
   updatedAt        DateTime       @updatedAt
 
@@ -371,10 +390,12 @@ model Notification {
   reportId  Int?
   report    RiskReport? @relation(fields: [reportId], references: [id], onDelete: Cascade)
   message   String
+  dedupeKey String?
   readAt    DateTime?
   emailedAt DateTime? // ส่งอีเมลแล้ว (null = ยังไม่ส่ง)
   createdAt DateTime    @default(now())
 
+  @@unique([userId, dedupeKey])
   @@index([userId, readAt])
 }
 

@@ -32,7 +32,7 @@ export async function GET(req: Request) {
   ws.columns = [
     { header: "เลขที่", key: "code", width: 15 },
     { header: "หัวข้อ", key: "title", width: 45 },
-    { header: "หมวดหมู่", key: "category", width: 28 },
+    { header: "หมวดความเสี่ยงหลัก", key: "category", width: 28 },
     { header: "ประเด็นย่อย", key: "topic", width: 28 },
     { header: "วันที่เกิดเหตุ", key: "occurredAt", width: 16, style: { numFmt: "dd/mm/yyyy hh:mm" } },
     { header: "หลักสูตร", key: "program", width: 22 },
@@ -67,17 +67,26 @@ export async function GET(req: Request) {
   wr.columns = [
     { header: "รหัส", key: "code", width: 14 },
     { header: "ความเสี่ยง", key: "title", width: 45 },
-    { header: "หมวดหมู่", key: "category", width: 28 },
-    { header: "หน่วยงานเจ้าของ", key: "owner", width: 26 },
-    { header: "โอกาสเกิด", key: "likelihood", width: 10 },
-    { header: "ผลกระทบ", key: "impact", width: 10 },
-    { header: "คะแนน", key: "score", width: 9 },
-    { header: "ระดับ", key: "level", width: 10 },
+    { header: "หมวดความเสี่ยงหลัก", key: "category", width: 28 },
+    { header: "หลักสูตร", key: "program", width: 22 },
+    { header: "หน่วยงานรับผิดชอบ", key: "owner", width: 26 },
+    { header: "ลักษณะความเสี่ยงและผลกระทบที่อาจเกิด", key: "riskNature", width: 50 },
+    { header: "โอกาสเกิด (ก่อนมาตรการ)", key: "likelihood", width: 12 },
+    { header: "ผลกระทบ (ก่อนมาตรการ)", key: "impact", width: 12 },
+    { header: "คะแนน (ก่อนมาตรการ)", key: "score", width: 12 },
+    { header: "ระดับก่อนมาตรการ", key: "level", width: 14 },
+    { header: "มาตรการควบคุมที่มีอยู่", key: "controls", width: 50 },
+    { header: "มาตรการเพิ่มเติม", key: "extraMeasures", width: 50 },
+    { header: "ตัวชี้วัดหรือวิธีติดตาม", key: "indicators", width: 40 },
+    { header: "โอกาสเกิดคงเหลือ", key: "residualLikelihood", width: 12 },
+    { header: "ผลกระทบคงเหลือ", key: "residualImpact", width: 12 },
+    { header: "คะแนนคงเหลือ", key: "residualScore", width: 12 },
+    { header: "ระดับคงเหลือหลังประเมิน", key: "residualLevel", width: 16 },
+    { header: "กำหนดทบทวน", key: "reviewDueAt", width: 16, style: { numFmt: "dd/mm/yyyy" } },
     { header: "สถานะ", key: "status", width: 12 },
     { header: "เหตุการณ์ทั้งหมด", key: "reports", width: 14 },
-    { header: "มาตรการควบคุม", key: "controls", width: 50 },
   ];
-  wr.addRows(registerRows);
+  wr.addRows(registerRows.map((r) => ({ ...r, reviewDueAt: th(r.reviewDueAt) })));
   header(wr, `ทะเบียนความเสี่ยง (${registerRows.length} รายการ)`);
 
   const buf = await wb.xlsx.writeBuffer();

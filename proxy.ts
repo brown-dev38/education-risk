@@ -25,6 +25,6 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  // ทุกหน้า ยกเว้น login, api/auth, ไฟล์ static
-  matcher: ["/((?!login|api/auth|_next/static|_next/image|favicon.ico|icon.png|logo.png).*)"],
+  // ทุกหน้า ยกเว้น login, api/auth, api/cron (ตรวจ secret เอง), ไฟล์ static
+  matcher: ["/((?!login|api/auth|api/cron|_next/static|_next/image|favicon.ico|icon.png|logo.png).*)"],
 };

@@ -5,7 +5,7 @@
 import { revalidatePath } from "next/cache";
 import { date, fail, int, type ActionResult } from "@/lib/action-result";
 import { requireRole } from "@/lib/auth";
-import { notify } from "@/lib/notify";
+import { notify, notifyDepartment } from "@/lib/notify";
 import { prisma } from "@/lib/prisma";
 import { removeFiles, saveFiles, validateFiles } from "@/lib/storage";
 import { errorMessage, transition, WorkflowError } from "@/lib/workflow-server";
@@ -106,7 +106,18 @@ export async function uploadMinutes(formData: FormData): Promise<ActionResult> {
 
 /* ---------------- บันทึกมติและปิดเรื่อง ---------------- */
 
-export type DecisionRecordInput = { reportId: number; meetingId: number; summary: string; messageToReporter?: string };
+export type DecisionRecordInput = {
+  reportId: number;
+  meetingId: number;
+  summary: string;
+  messageToReporter?: string;
+  registerUpdate?: {
+    status: "ACTIVE" | "MONITORING";
+    extraMeasures?: string | null;
+    indicators?: string | null;
+    reviewDueAt?: string | null;
+  };
+};
 
 /** บันทึกมติของเรื่องในวาระ แล้วปิดเรื่อง (ต้อง import รายงานการประชุมก่อน) */
 export async function recordDecision(input: DecisionRecordInput): Promise<ActionResult> {
@@ -114,6 +125,16 @@ export async function recordDecision(input: DecisionRecordInput): Promise<Action
   const summary = input.summary?.trim().slice(0, 5000);
   const message = input.messageToReporter?.trim().slice(0, 500);
   if (!summary) return fail("กรุณาสรุปมติที่ประชุม");
+
+  const ru = input.registerUpdate;
+  let reviewDueAt: Date | null = null;
+  if (ru) {
+    if (ru.status !== "ACTIVE" && ru.status !== "MONITORING") return fail("สถานะทะเบียนไม่ถูกต้อง");
+    if (ru.reviewDueAt) {
+      reviewDueAt = date(ru.reviewDueAt);
+      if (!reviewDueAt) return fail("วันที่กำหนดทบทวนไม่ถูกต้อง");
+    }
+  }
 
   try {
     await transition(input.reportId, "closeCommittee", user, async (tx, report) => {
@@ -128,9 +149,34 @@ export async function recordDecision(input: DecisionRecordInput): Promise<Action
       await tx.committeeDecision.create({
         data: { reportId: report.id, meetingId: meeting.id, summary, recordedById: user.id, decidedAt: meeting.meetingDate },
       });
+
+      let registerNote = "";
+      if (ru && report.riskId != null) {
+        const reg = await tx.riskRegister.update({
+          where: { id: report.riskId },
+          data: {
+            status: ru.status,
+            extraMeasures: ru.extraMeasures?.trim().slice(0, 5000) || null,
+            indicators: ru.indicators?.trim().slice(0, 5000) || null,
+            reviewDueAt,
+            reviewedAt: new Date(),
+          },
+          select: { code: true, title: true, ownerDepartmentId: true },
+        });
+        registerNote = ` · อัปเดตมาตรการในทะเบียน ${reg.code}`;
+        await notifyDepartment(
+          tx,
+          reg.ownerDepartmentId,
+          `มติที่ประชุม ${meeting.meetingNo} อัปเดตมาตรการทะเบียน ${reg.code} (${report.code}): ${summary}`,
+          `มติที่ประชุม ${meeting.meetingNo} กำหนดมาตรการติดตามในทะเบียน ${reg.code} (${reg.title}) กรุณาดำเนินการตามมติ`,
+          report.id,
+          user.id,
+        );
+      }
+
       await notify(tx, [report.reporterId], `ปิดเรื่อง ${report.code} แล้ว${message ? `: ${message}` : ""}`, report.id, user.id);
       return {
-        note: `มติที่ประชุม ${meeting.meetingNo}: ${summary}`,
+        note: `มติที่ประชุม ${meeting.meetingNo}: ${summary}${registerNote}`,
         data: { closingSummary: `มติที่ประชุม ${meeting.meetingNo}: ${summary}`, closedAt: new Date() },
       };
     });

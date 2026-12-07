@@ -65,7 +65,7 @@ export async function getExportData(user: CurrentUser, f: ExportFilters) {
     AND: [
       reportScope(user),
       f.status ? { status: f.status } : {},
-      f.urgent ? { isUrgent: true, status: { not: "CLOSED" } } : {},
+      f.urgent ? { isUrgent: true, status: { notIn: ["CLOSED", "CANCELLED"] } } : {},
       f.q ? { OR: [{ code: { contains: f.q } }, { title: { contains: f.q } }] } : {},
       f.from || f.to ? { occurredAt: { ...(f.from ? { gte: f.from } : {}), ...(f.to ? { lte: f.to } : {}) } } : {},
     ],
@@ -87,7 +87,7 @@ export async function getExportData(user: CurrentUser, f: ExportFilters) {
     }),
     prisma.riskRegister.findMany({
       orderBy: [{ currentScore: "desc" }, { code: "asc" }],
-      include: { category: true, ownerDepartment: true, _count: { select: { reports: true } } },
+      include: { category: true, ownerDepartment: true, _count: { select: { reports: { where: { status: { not: "CANCELLED" } } } } } },
     }),
   ]);
 
@@ -128,14 +128,23 @@ export async function getExportData(user: CurrentUser, f: ExportFilters) {
     code: r.code,
     title: r.title,
     category: r.category.name,
+    program: r.program ?? "",
     owner: r.ownerDepartment.name,
+    riskNature: r.riskNature ?? "",
     likelihood: r.currentLikelihood,
     impact: r.currentImpact,
     score: r.currentScore,
     level: RISK_LEVEL_META[r.currentLevel].label,
+    residualLikelihood: r.residualLikelihood,
+    residualImpact: r.residualImpact,
+    residualScore: r.residualScore,
+    residualLevel: r.residualLevel ? RISK_LEVEL_META[r.residualLevel].label : "",
+    reviewDueAt: r.reviewDueAt,
     status: r.status === "ACTIVE" ? "ใช้งาน" : r.status === "MONITORING" ? "เฝ้าติดตาม" : "เลิกใช้",
     reports: r._count.reports,
     controls: r.controls ?? "",
+    extraMeasures: r.extraMeasures ?? "",
+    indicators: r.indicators ?? "",
   }));
 
   return { rows, registerRows };

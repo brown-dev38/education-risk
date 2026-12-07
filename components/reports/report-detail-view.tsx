@@ -14,7 +14,8 @@ import type { RegisterRow, ReportDetail } from "@/lib/queries";
 import { TRIGGER_LABEL, type CommitteeTrigger, type RiskSettings } from "@/lib/risk";
 import { availableTransitions, type ReportStatus, type Role } from "@/lib/workflow";
 import { CloseReferralForm } from "./closing-forms";
-import FlowSteps, { currentStep, MAIN_STEPS, REFERRAL_STEPS } from "./flow-steps";
+import CancelReportForm from "./cancel-report-form";
+import FlowSteps, { CANCELLED_STEPS, currentStep, MAIN_STEPS, REFERRAL_STEPS } from "./flow-steps";
 import { EditClosing, EditDecision, EditReferral, EditReportInfo, EditResult, EditScreening } from "./step-edit-modals";
 import { RecordResultForm } from "./handling-forms";
 import ReassignButton from "./reassign-button";
@@ -37,6 +38,7 @@ const WAITING_FOR: Record<ReportStatus, string> = {
   COMMITTEE_REVIEW: "รอพิจารณาในที่ประชุมคณะกรรมการ",
   EXTERNAL_REFERRAL: "รอผลตอบกลับจากหน่วยงานภายนอก",
   CLOSED: "ปิดเรื่องแล้ว",
+  CANCELLED: "ยกเลิก / รวมเรื่องซ้ำแล้ว",
 };
 
 export default function ReportDetailView({
@@ -61,7 +63,8 @@ export default function ReportDetailView({
   const screener = isSecretary || viewer.roles.includes("ADMIN");
   const actions = availableTransitions(report, viewer);
   const latest = report.assessments.at(-1);
-  const overdue = report.status !== "CLOSED" && isOverdue(report.dueDate);
+  const terminal = report.status === "CLOSED" || report.status === "CANCELLED";
+  const overdue = !terminal && isOverdue(report.dueDate);
 
   return (
     <div className="mx-auto flex max-w-350 flex-col gap-5">
@@ -78,7 +81,7 @@ export default function ReportDetailView({
               <span className="font-semibold text-ink">{report.code}</span>
               <StatusBadge tone={STATUS_META[report.status].tone}>{STATUS_META[report.status].label}</StatusBadge>
               {report.isUrgent && <StatusBadge tone="error">🚨 เหตุเร่งด่วน</StatusBadge>}
-              {report.committeeWatch && report.status !== "CLOSED" && report.status !== "COMMITTEE_REVIEW" && (
+              {report.committeeWatch && !terminal && report.status !== "COMMITTEE_REVIEW" && (
                 <StatusBadge tone="warning">
                   <Eye size={12} className="mr-1" /> เฝ้าระวังกรรมการ
                 </StatusBadge>
@@ -87,7 +90,7 @@ export default function ReportDetailView({
             <h2 className="m-0 mt-1 text-xl font-semibold text-green-dark">{report.title}</h2>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {screener && report.status !== "CLOSED" && (
+            {screener && !terminal && (
               <UrgentControls reportId={report.id} isUrgent={report.isUrgent} acknowledged={!!report.urgentAckAt} />
             )}
             {viewer.roles.includes("ADMIN") && <DeleteReportButton reportId={report.id} code={report.code} />}
@@ -95,7 +98,7 @@ export default function ReportDetailView({
         </div>
       </div>
 
-      {viewer.staff && report.isUrgent && report.status !== "CLOSED" && (
+      {viewer.staff && report.isUrgent && !terminal && (
         <Alert
           type="error"
           showIcon
@@ -228,8 +231,21 @@ export default function ReportDetailView({
                     ? [
                         {
                           key: "closed",
-                          label: "ปิดเรื่อง",
+                          label: report.status === "CANCELLED" ? "ยกเลิกเมื่อ" : "ปิดเรื่อง",
                           children: `${fmtDateTime(report.closedAt)} · ${report.closingSummary ?? ""}`,
+                        },
+                      ]
+                    : []),
+                  ...(report.duplicateOf
+                    ? [
+                        {
+                          key: "dup",
+                          label: "รวมซ้ำกับเรื่อง",
+                          children: (
+                            <Link href={`/reports/${report.duplicateOf.id}`}>
+                              {report.duplicateOf.code} · {report.duplicateOf.title}
+                            </Link>
+                          ),
                         },
                       ]
                     : []),
@@ -290,7 +306,7 @@ function HistoryCard({ report }: { report: ReportDetail }) {
     <Card title="ประวัติ">
       <Timeline
         items={report.history.map((h) => ({
-          color: h.to === "CLOSED" ? "green" : h.from === h.to ? "gray" : "#32745b",
+          color: h.to === "CLOSED" ? "green" : h.to === "CANCELLED" || h.from === h.to ? "gray" : "#32745b",
           content: (
             <div className="text-sm">
               <div className="text-ink">{h.from === h.to ? h.note : STATUS_META[h.to].label}</div>
@@ -371,6 +387,11 @@ function NextStep({
               />
             ),
           },
+          {
+            key: "cancel",
+            label: "ยกเลิก / รวมซ้ำ",
+            children: <CancelReportForm reportId={report.id} />,
+          },
         ]}
       />
     );
@@ -415,7 +436,12 @@ function NextStep({
         <FileText size={16} className="text-primary" />
         {WAITING_FOR[report.status]}
       </div>
-      {report.status === "CLOSED" && report.closingSummary && <div className="rounded-lg bg-mint p-3">{report.closingSummary}</div>}
+      {(report.status === "CLOSED" || report.status === "CANCELLED") && report.closingSummary && (
+        <div className="rounded-lg bg-mint p-3">{report.closingSummary}</div>
+      )}
+      {report.status === "CANCELLED" && report.duplicateOf && (
+        <div className="text-ink-muted">เรื่องหลัก: {report.duplicateOf.code}</div>
+      )}
     </div>
   );
 }
@@ -431,7 +457,7 @@ function ReportInfo({ report }: { report: ReportDetail }) {
         size="small"
         items={[
           { key: "title", label: "หัวข้อ", children: report.title },
-          { key: "cat", label: "หมวดหมู่", children: report.category.name },
+          { key: "cat", label: "หมวดความเสี่ยงหลัก", children: report.category.name },
           ...(report.topic
             ? [
                 {
@@ -545,10 +571,11 @@ function StepView(props: {
 }) {
   const { report, canEdit, extras } = props;
   const referred = !!report.referral;
+  const cancelled = report.status === "CANCELLED";
   const current = currentStep(report.status, referred);
   const [step, setStep] = useState(current);
-  const titles = referred ? REFERRAL_STEPS : MAIN_STEPS;
-  const isCurrent = step === current && report.status !== "CLOSED";
+  const titles = cancelled ? CANCELLED_STEPS : referred ? REFERRAL_STEPS : MAIN_STEPS;
+  const isCurrent = step === current && report.status !== "CLOSED" && !cancelled;
   const filesOf = (stage: string) => report.attachments.filter((a) => a.stage === stage);
   const initial = report.assessments.find((a) => a.stage === "INITIAL");
   const residual = report.assessments.filter((a) => a.stage === "RESIDUAL").at(-1);
@@ -590,6 +617,39 @@ function StepView(props: {
         />
       );
     }
+  } else if (cancelled && step === 1) {
+    body = (
+      <Descriptions
+        column={1}
+        size="small"
+        items={[
+          {
+            key: "at",
+            label: "ยกเลิกเมื่อ",
+            children: report.closedAt ? fmtDateTime(report.closedAt) : "—",
+          },
+          ...(report.duplicateOf
+            ? [
+                {
+                  key: "dup",
+                  label: "รวมซ้ำกับเรื่อง",
+                  children: (
+                    <Link href={`/reports/${report.duplicateOf.id}`}>
+                      {report.duplicateOf.code} · {report.duplicateOf.title}
+                    </Link>
+                  ),
+                },
+              ]
+            : []),
+          {
+            key: "sum",
+            label: "เหตุผล",
+            children: <span className="whitespace-pre-wrap">{report.closingSummary || "—"}</span>,
+          },
+        ]}
+      />
+    );
+    if (canEdit) edit = <EditClosing reportId={report.id} closingSummary={report.closingSummary ?? ""} />;
   } else if (referred && step === 1) {
     const r = report.referral!;
     body = (

@@ -38,7 +38,7 @@ export default function ReportTable({
         pagination={rows.length > 20 ? { pageSize: 20, showSizeChanger: false } : false}
         scroll={{ x: 1000 }}
         locale={{ emptyText }}
-        rowClassName={(r) => (r.isUrgent && r.status !== "CLOSED" ? "bg-alert-bg" : "")}
+        rowClassName={(r) => (r.isUrgent && r.status !== "CLOSED" && r.status !== "CANCELLED" ? "bg-alert-bg" : "")}
       />
     </div>
   );

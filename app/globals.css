@@ -49,13 +49,13 @@
   --color-error-text: var(--error-text);
   --color-alert-border: var(--alert-border);
   --color-alert-bg: var(--alert-bg);
-  --font-sans: var(--font-thai);
+  --font-sans: var(--font-inter), var(--font-thai), system-ui, sans-serif;
 }
 
 body {
   background: var(--page);
   color: var(--ink);
-  font-family: var(--font-thai), system-ui, sans-serif;
+  font-family: var(--font-inter), var(--font-thai), system-ui, sans-serif;
 }
 
 /* focus ring บน sidebar สีเหลืองทอง ให้เห็นชัดบนพื้นเขียวเข้ม */

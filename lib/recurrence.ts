@@ -15,7 +15,7 @@ export async function recurrenceFor(
   if (opts.riskId == null) return 1;
   const from = new Date(opts.asOf.getTime() - opts.windowDays * 86_400_000);
   const others = await db.riskReport.findMany({
-    where: { riskId: opts.riskId, id: { not: opts.report.id }, occurredAt: { gte: from, lte: opts.asOf } },
+    where: { riskId: opts.riskId, id: { not: opts.report.id }, status: { not: "CANCELLED" }, occurredAt: { gte: from, lte: opts.asOf } },
     select: { occurredAt: true },
   });
   return countRecurrence([...others.map((o) => o.occurredAt), opts.report.occurredAt], opts.asOf, opts.windowDays);

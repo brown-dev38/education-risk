@@ -58,7 +58,7 @@ export const antdTheme: ThemeConfig = {
     colorBgLayout: palette.page,
     controlItemBgActive: palette.mint,
     borderRadius: 10,
-    fontFamily: "var(--font-thai), system-ui, sans-serif",
+    fontFamily: "var(--font-inter), var(--font-thai), system-ui, sans-serif",
     fontSize: 15,
   },
   components: {

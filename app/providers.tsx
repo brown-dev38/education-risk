@@ -15,7 +15,7 @@ export default function Providers({ children }: { children: React.ReactNode }) {
   return (
     <ConfigProvider theme={antdTheme} locale={thTH}>
       {children}
-      <Toaster position="top-right" toastOptions={{ style: { fontFamily: "var(--font-thai)" } }} />
+      <Toaster position="top-right" toastOptions={{ style: { fontFamily: "var(--font-inter), var(--font-thai), sans-serif" } }} />
     </ConfigProvider>
   );
 }

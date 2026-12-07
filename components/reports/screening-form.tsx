@@ -14,7 +14,7 @@ import type { RegisterRow } from "@/lib/queries";
 import { committeeTriggers, levelOf, suggestLikelihood, TRIGGER_LABEL, type RiskSettings } from "@/lib/risk";
 
 type Option = { id: number; name: string };
-/** หมวดหมู่ + หน่วยงานรับผิดชอบตั้งต้น (ตั้งค่าในหน้าตั้งค่าข้อมูลพื้นฐาน) */
+/** หมวดความเสี่ยงหลัก + หน่วยงานรับผิดชอบตั้งต้น (ตั้งค่าในหน้าตั้งค่าข้อมูลพื้นฐาน) */
 type CategoryOption = Option & { departmentId?: number | null };
 
 type Values = {
@@ -177,7 +177,7 @@ export default function ScreeningForm({
         newCategoryId: report.categoryId,
         // ตั้งต้นจากความรุนแรงที่ผู้รายงานประเมิน เลขานุการปรับได้
         impact: report.reportedSeverity ?? undefined,
-        // หมวดหมู่กำหนดหน่วยงานรับผิดชอบตั้งต้น เลขานุการเปลี่ยนได้
+        // หมวดความเสี่ยงหลักกำหนดหน่วยงานรับผิดชอบตั้งต้น เลขานุการเปลี่ยนได้
         departmentId: categoryDept,
         newOwnerDepartmentId: categoryDept,
       }}
@@ -212,8 +212,8 @@ export default function ScreeningForm({
                     <span className="truncate">
                       {r.code} · {r.title}
                     </span>
-                    <span className="shrink-0 text-xs" style={{ color: RISK_LEVEL_META[levelOf(r.score)].fg }}>
-                      {RISK_LEVEL_META[levelOf(r.score)].label} · {r.recentCount} ครั้ง
+                    <span className="shrink-0 text-xs" style={{ color: RISK_LEVEL_META[levelOf(r.latestScore)].fg }}>
+                      {RISK_LEVEL_META[levelOf(r.latestScore)].label} · {r.recentCount} ครั้ง
                     </span>
                   </span>
                 ),
@@ -222,7 +222,7 @@ export default function ScreeningForm({
           </Form.Item>
           {selected && (
             <div className="-mt-2 mb-4 rounded-lg bg-mint p-3 text-sm text-ink">
-              ระดับปัจจุบันในทะเบียน <RiskBadge score={selected.score} /> · เจ้าของ {selected.ownerDepartment}
+              ระดับล่าสุดในทะเบียน <RiskBadge score={selected.latestScore} /> · หน่วยงานรับผิดชอบ {selected.ownerDepartment}
               <div className="mt-1 text-ink-muted">
                 เกิดใน {settings.recurrenceWindowDays} วันที่ผ่านมา {selected.recentCount} ครั้ง (รวมเรื่องนี้ = {recurrence}) · โอกาสเกิดที่ระบบเสนอ{" "}
                 <b className="text-ink">{suggested}</b>
@@ -243,7 +243,7 @@ export default function ScreeningForm({
             </Form.Item>
           </Col>
           <Col xs={24} md={12}>
-            <Form.Item name="newCategoryId" label="หมวดหมู่" rules={[{ required: true, message: "กรุณาเลือก" }]}>
+            <Form.Item name="newCategoryId" label="หมวดความเสี่ยงหลัก" rules={[{ required: true, message: "กรุณาเลือก" }]}>
               <Select
                 options={categories.map((c) => ({
                   value: c.id,
@@ -257,7 +257,7 @@ export default function ScreeningForm({
             </Form.Item>
           </Col>
           <Col xs={24} md={12}>
-            <Form.Item name="newOwnerDepartmentId" label="หน่วยงานเจ้าของความเสี่ยง" rules={[{ required: true, message: "กรุณาเลือก" }]}>
+            <Form.Item name="newOwnerDepartmentId" label="หน่วยงานรับผิดชอบ" rules={[{ required: true, message: "กรุณาเลือก" }]}>
               <Select
                 showSearch={{ optionFilterProp: "label" }}
                 options={departments.map((d) => ({
@@ -354,7 +354,7 @@ export default function ScreeningForm({
                 name="departmentId"
                 label="หน่วยงานรับผิดชอบ"
                 rules={[{ required: true, message: "กรุณาเลือกหน่วยงาน" }]}
-                extra={categoryDept != null ? "เลือกให้ตามหมวดหมู่ของเรื่อง เปลี่ยนได้" : undefined}
+                extra={categoryDept != null ? "เลือกให้ตามหมวดความเสี่ยงหลักของเรื่อง เปลี่ยนได้" : undefined}
               >
                 <Select showSearch={{ optionFilterProp: "label" }} placeholder="เลือกหน่วยงาน" options={deptOptions(departments)} />
               </Form.Item>

@@ -10,7 +10,7 @@ export type CategoryOption = {
 };
 
 /**
- * หมวดหมู่ (บังคับ) + ประเด็นย่อยของหมวดนั้น (ไม่บังคับ) ใช้ภายใน antd Form ที่มีฟิลด์ categoryId / topicId
+ * หมวดความเสี่ยงหลัก (บังคับ) + ประเด็นย่อยของหมวดนั้น (ไม่บังคับ) ใช้ภายใน antd Form ที่มีฟิลด์ categoryId / topicId
  * คืนเป็น <Col> ให้ผู้เรียกวางใน <Row> เอง · ช่องประเด็นย่อยแสดงเมื่อหมวดที่เลือกมีประเด็นย่อย
  * `currentTopicId` = ค่าเดิมของเรื่อง (ให้ยังแสดงประเด็นที่ถูกปิดใช้งานภายหลังได้)
  */
@@ -32,9 +32,9 @@ export default function CategoryFields({
   return (
     <>
       <Col xs={24} md={colMd}>
-        <Form.Item name="categoryId" label="หมวดหมู่" rules={[{ required: true, message: "กรุณาเลือกหมวดหมู่" }]}>
+        <Form.Item name="categoryId" label="หมวดความเสี่ยงหลัก" rules={[{ required: true, message: "กรุณาเลือกหมวดความเสี่ยงหลัก" }]}>
           <Select
-            placeholder="เลือกหมวดหมู่"
+            placeholder="เลือกหมวดความเสี่ยงหลัก"
             options={categories.map((c) => ({ value: c.id, label: c.name }))}
             showSearch={{ optionFilterProp: "label" }}
             // เปลี่ยนหมวดแล้ว ประเด็นย่อยเดิมใช้ไม่ได้

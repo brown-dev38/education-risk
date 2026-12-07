@@ -177,7 +177,7 @@ export default function MeetingView({
                     <p className="m-0 whitespace-pre-wrap">{decision.summary}</p>
                   </div>
                 ) : awaiting && canManage ? (
-                  <DecisionRecordForm reportId={r.id} meetingId={meeting.id} disabled={!meeting.minutesKey} />
+                  <DecisionRecordForm reportId={r.id} meetingId={meeting.id} disabled={!meeting.minutesKey} risk={r.risk} />
                 ) : (
                   <span className="text-sm text-ink-muted">{awaiting ? "รอเลขานุการบันทึกมติ" : "เรื่องนี้ได้รับมติจากการประชุมอื่นแล้ว"}</span>
                 )}

@@ -10,6 +10,8 @@ import PageHeader from "@/components/page-header";
 import RiskBadge from "@/components/risk-badge";
 import StatusBadge from "@/components/status-badge";
 import { RISK_LEVEL_META } from "@/lib/constants";
+import { fmtDate, isOverdue } from "@/lib/format";
+import { emptyLookups, type LookupOptions } from "@/lib/lookups";
 import type { RegisterRow } from "@/lib/queries";
 import { levelOf, type RiskLevel, type RiskSettings } from "@/lib/risk";
 import RiskFormModal, { REGISTER_STATUS } from "./risk-form-modal";
@@ -22,12 +24,14 @@ export default function RegisterView({
   canEdit,
   categories,
   departments,
+  lookups = emptyLookups(),
 }: {
   rows: RegisterRow[];
   settings: RiskSettings;
   canEdit: boolean;
   categories: Option[];
   departments: Option[];
+  lookups?: LookupOptions;
 }) {
   const [level, setLevel] = useState<RiskLevel | "ALL">("ALL");
   const [q, setQ] = useState("");
@@ -38,8 +42,8 @@ export default function RegisterView({
     () =>
       rows.filter(
         (r) =>
-          (level === "ALL" || levelOf(r.score) === level) &&
-          (!q || `${r.code} ${r.title} ${r.ownerDepartment} ${r.category}`.toLowerCase().includes(q.toLowerCase())),
+          (level === "ALL" || levelOf(r.latestScore) === level) &&
+          (!q || `${r.code} ${r.title} ${r.ownerDepartment} ${r.category} ${r.program ?? ""}`.toLowerCase().includes(q.toLowerCase())),
       ),
     [rows, level, q],
   );
@@ -47,7 +51,10 @@ export default function RegisterView({
   // heatmap: จำนวนรายการทะเบียนที่ใช้งานในแต่ละช่อง
   const counts = useMemo(() => {
     const m = new Map<string, number>();
-    for (const r of active) m.set(`${r.likelihood}-${r.impact}`, (m.get(`${r.likelihood}-${r.impact}`) ?? 0) + 1);
+    for (const r of active) {
+      const k = `${r.latestLikelihood}-${r.latestImpact}`;
+      m.set(k, (m.get(k) ?? 0) + 1);
+    }
     return [...m].map(([k, n]) => [...k.split("-").map(Number), n] as [number, number, number]);
   }, [active]);
 
@@ -71,13 +78,15 @@ export default function RegisterView({
             {t}
           </Link>
           <div className="truncate text-xs text-ink-muted">
-            {r.category} · {r.ownerDepartment}
+            {r.category}
+            {r.program && ` · ${r.program}`}
           </div>
         </div>
       ),
     },
+    { title: "หน่วยงานผู้รับผิดชอบ", dataIndex: "ownerDepartment", width: 180, ellipsis: true },
     {
-      title: "ระดับปัจจุบัน",
+      title: "ระดับก่อนมาตรการ",
       dataIndex: "score",
       width: 140,
       sorter: (a, b) => a.score - b.score,
@@ -87,6 +96,33 @@ export default function RegisterView({
             <RiskBadge score={s} />
           </span>
         </Tooltip>
+      ),
+    },
+    {
+      title: "ระดับคงเหลือหลังประเมิน",
+      dataIndex: "residualScore",
+      width: 150,
+      sorter: (a, b) => (a.residualScore ?? 0) - (b.residualScore ?? 0),
+      render: (s: number | null, r) =>
+        s == null ? (
+          <span className="text-sm text-ink-muted">—</span>
+        ) : (
+          <Tooltip title={`โอกาสเกิด ${r.residualLikelihood} × ผลกระทบ ${r.residualImpact}`}>
+            <span>
+              <RiskBadge score={s} />
+            </span>
+          </Tooltip>
+        ),
+    },
+    {
+      title: "กำหนดทบทวน",
+      dataIndex: "reviewDueAt",
+      width: 130,
+      sorter: (a, b) => (a.reviewDueAt ?? "9999").localeCompare(b.reviewDueAt ?? "9999"),
+      render: (d: string | null, r) => (
+        <span className={`whitespace-nowrap ${r.status !== "RETIRED" && isOverdue(d) ? "font-semibold text-error-text" : ""}`}>
+          {fmtDate(d)}
+        </span>
       ),
     },
     {
@@ -128,7 +164,7 @@ export default function RegisterView({
   ];
 
   const frequent = active.filter((r) => r.recentCount >= settings.recurrenceThreshold).length;
-  const high = active.filter((r) => r.score >= settings.committeeScore).length;
+  const high = active.filter((r) => r.latestScore >= settings.committeeScore).length;
 
   return (
     <div className="mx-auto max-w-350">
@@ -163,7 +199,7 @@ export default function RegisterView({
               columns={columns}
               dataSource={filtered}
               pagination={filtered.length > 20 ? { pageSize: 20 } : false}
-              scroll={{ x: 900 }}
+              scroll={{ x: 1350 }}
               rowClassName={(r) => (r.status === "RETIRED" ? "opacity-60" : "")}
               locale={{ emptyText: "ยังไม่มีรายการในทะเบียน" }}
             />
@@ -172,6 +208,7 @@ export default function RegisterView({
         <Col xs={24} xl={7}>
           <Card title="ตำแหน่งบน Risk Matrix">
             <RiskMatrix counts={counts} unit="รายการ" />
+            <div className="mt-2 text-xs text-ink-muted">ใช้ระดับคงเหลือ ถ้าประเมินแล้ว ไม่เช่นนั้นใช้ระดับก่อนมาตรการ</div>
           </Card>
         </Col>
       </Row>
@@ -184,6 +221,7 @@ export default function RegisterView({
           onClose={() => setModal({ open: false })}
           categories={categories}
           departments={departments}
+          programs={lookups.PROGRAM}
         />
       )}
     </div>
