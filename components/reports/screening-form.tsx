@@ -18,7 +18,7 @@ type Option = { id: number; name: string };
 type CategoryOption = Option & { departmentId?: number | null };
 
 type Values = {
-  riskMode: "existing" | "new";
+  riskMode: "none" | "existing" | "new";
   riskId?: number;
   newTitle?: string;
   newDescription?: string;
@@ -80,7 +80,7 @@ export default function ScreeningForm({
 
   const selected = riskMode === "existing" ? register.find((r) => r.id === riskId) : undefined;
   // รวมเรื่องนี้ด้วย
-  const recurrence = riskMode === "new" ? 1 : selected ? selected.recentCount + 1 : null;
+  const recurrence = riskMode === "existing" ? (selected ? selected.recentCount + 1 : null) : 1;
   const suggested = recurrence != null ? suggestLikelihood(recurrence, settings.recurrenceWindowDays) : null;
   const score = likelihood && impact ? likelihood * impact : null;
   const triggers =
@@ -168,7 +168,7 @@ export default function ScreeningForm({
       disabled={saving}
       onFinish={onFinish}
       initialValues={{
-        riskMode: register.length ? "existing" : "new",
+        riskMode: "none",
         updateRegister: false,
         dueDate: dayjs().add(14, "day"),
         sentAt: dayjs(),
@@ -182,11 +182,12 @@ export default function ScreeningForm({
         newOwnerDepartmentId: categoryDept,
       }}
     >
-      <h4 className="m-0 mb-2 text-sm font-semibold text-green-dark">1. ผูกกับทะเบียนความเสี่ยง</h4>
+      <h4 className="m-0 mb-2 text-sm font-semibold text-green-dark">1. ผูกกับทะเบียนความเสี่ยง (ไม่บังคับ)</h4>
       <Form.Item name="riskMode" className="mb-3!">
         <Radio.Group
           optionType="button"
           options={[
+            { value: "none", label: "ยังไม่ผูก" },
             {
               value: "existing",
               label: "เลือกรายการที่มีอยู่",
@@ -197,7 +198,9 @@ export default function ScreeningForm({
         />
       </Form.Item>
 
-      {riskMode === "existing" ? (
+      {riskMode === "none" ? (
+        <p className="-mt-1 mb-4 text-sm text-ink-muted">ผูกกับรายการทะเบียนภายหลังได้ที่ปุ่มแก้ไขของขั้นคัดกรอง</p>
+      ) : riskMode === "existing" ? (
         <>
           <Form.Item name="riskId" label="รายการในทะเบียน" rules={[{ required: true, message: "กรุณาเลือกรายการทะเบียน" }]}>
             <Select

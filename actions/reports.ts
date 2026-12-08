@@ -117,7 +117,8 @@ async function createWithCode<T>(create: (code: string) => Promise<T>): Promise<
 
 /** ผูกทะเบียน + ประเมินเบื้องต้น (ใช้ทั้งตอนคัดกรองมอบหมาย และตอนส่งต่อภายนอก) */
 export type InitialAssessmentInput = {
-  riskMode: "existing" | "new";
+  /** none = ยังไม่ผูกทะเบียน (ผูกภายหลังได้ที่แก้ไขการคัดกรอง) */
+  riskMode: "none" | "existing" | "new";
   riskId?: number;
   newRisk?: { title: string; description: string; categoryId: number; ownerDepartmentId: number };
   likelihood: number;
@@ -150,8 +151,8 @@ async function recordInitialAssessment(
   const score = calcScore(input.likelihood, input.impact);
   const level = levelOf(score);
 
-  // 1) รายการทะเบียน
-  let riskId: number;
+  // 1) รายการทะเบียน (ไม่บังคับ)
+  let riskId: number | null = null;
   if (input.riskMode === "new") {
     const nr = input.newRisk;
     if (!nr?.title?.trim() || !nr.description?.trim()) throw new WorkflowError("กรุณากรอกชื่อและรายละเอียดรายการทะเบียนใหม่");
@@ -175,7 +176,7 @@ async function recordInitialAssessment(
       },
     });
     riskId = created.id;
-  } else {
+  } else if (input.riskMode === "existing") {
     const existing = input.riskId != null ? await tx.riskRegister.findUnique({ where: { id: input.riskId } }) : null;
     if (!existing || existing.status === "RETIRED") throw new WorkflowError("กรุณาเลือกรายการทะเบียนที่ใช้งานอยู่");
     riskId = existing.id;
