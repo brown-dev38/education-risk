@@ -1,6 +1,7 @@
 import "server-only";
 import { RISK_LEVEL_META, STATUS_META } from "@/lib/constants";
 import { fmtDate, fmtDateTime } from "@/lib/format";
+import { MEASURE_LABEL, parseMeasures } from "@/lib/measures";
 import type { ReportDetail } from "@/lib/queries";
 import { levelOf, TRIGGER_LABEL, type CommitteeTrigger, type RiskScales } from "@/lib/risk";
 
@@ -86,10 +87,11 @@ export function reportSections(r: ReportDetail, scales: RiskScales): ExportSecti
   r.actions.forEach((a, i) => {
     const res = residuals.find((x) => x.round === a.round) ?? residuals[i];
     sections.push({
-      title: r.actions.length > 1 ? `ผลการแก้ไข (รอบ ${a.round})` : "ผลการแก้ไข + ประเมินหลังแก้ไข",
+      title: r.actions.length > 1 ? `หน่วยงานแก้ไข + ประเมิน (รอบ ${a.round})` : "หน่วยงานแก้ไข + ประเมิน",
       rows: [
         ["สาเหตุ", dash(a.rootCause)],
         ["การแก้ไข", a.actionTaken],
+        ...parseMeasures(a.measures).map((m, k) => [`มาตรการ${MEASURE_LABEL[m.type]} ${k + 1}`, m.detail] as [string, string]),
         ["ผลการแก้ไข", outcomeText(a.outcome)],
         ["บันทึกโดย", a.createdBy.name],
         ["วันที่บันทึก", fmtDateTime(a.createdAt)],

@@ -6,7 +6,8 @@
 import { revalidatePath } from "next/cache";
 import { date, fail, int, str, type ActionResult } from "@/lib/action-result";
 import { requireRole, type CurrentUser } from "@/lib/auth";
-import type { Prisma } from "@/lib/generated/prisma/client";
+import { Prisma } from "@/lib/generated/prisma/client";
+import { parseMeasures } from "@/lib/measures";
 import { prisma } from "@/lib/prisma";
 import { calcScore, committeeTriggers, isScale, levelOf } from "@/lib/risk";
 import { LOOKUP_META, TEXT_FIELD, TEXT_KINDS } from "@/lib/lookups";
@@ -274,49 +275,84 @@ export async function editReferral(input: ReferralEdit): Promise<ActionResult> {
   return { ok: true };
 }
 
-/* ---------------- ขั้นแก้ไข + ประเมิน ---------------- */
+/* ---------------- ขั้นหน่วยงานแก้ไข ---------------- */
 
-export async function editResult(fd: FormData): Promise<ActionResult> {
+/** แก้ผลการแก้ไขรอบล่าสุด (สาเหตุ การแก้ไข ผล มาตรการ ไฟล์) ได้ทั้งก่อนและหลังประเมิน */
+export async function editAction(fd: FormData): Promise<ActionResult> {
   const user = await editor();
   const reportId = int(fd.get("reportId"));
   const rootCause = str(fd.get("rootCause"), 5000) || null;
   const actionTaken = str(fd.get("actionTaken"), 5000);
   const rawOutcome = fd.get("outcome");
-  const likelihood = int(fd.get("likelihood"));
-  const impact = int(fd.get("impact"));
+  const measures = parseMeasures(fd.get("measures"));
   if (reportId == null) return fail("ไม่พบเรื่อง");
   if (!actionTaken) return fail("กรุณาระบุการแก้ไข");
   if (rawOutcome !== "RESOLVED" && rawOutcome !== "UNRESOLVED") return fail("กรุณาระบุผลการแก้ไข");
   const outcome: "RESOLVED" | "UNRESOLVED" = rawOutcome;
-  if (!isScale(likelihood) || !isScale(impact)) return fail("กรุณาประเมินโอกาสเกิดและผลกระทบ (1–5)");
   const { files, removeIds } = filesFrom(fd);
   const settings = await getRiskSettings();
-  const score = calcScore(likelihood, impact);
 
   return withFiles(files, (stored) =>
     prisma.$transaction(async (tx) => {
       const action = await tx.actionReport.findFirst({ where: { reportId }, orderBy: { round: "desc" } });
-      const residual = await tx.riskAssessment.findFirst({ where: { reportId, stage: "RESIDUAL" }, orderBy: { createdAt: "desc" } });
-      if (!action || !residual) throw new WorkflowError("ยังไม่มีผลการแก้ไขให้แก้");
+      if (!action) throw new WorkflowError("ยังไม่มีผลการแก้ไขให้แก้");
 
       const actionUpdate = { rootCause, actionTaken, outcome };
-      await tx.actionReport.update({ where: { id: action.id }, data: actionUpdate });
-
+      await tx.actionReport.update({
+        where: { id: action.id },
+        data: { ...actionUpdate, measures: measures.length ? measures : Prisma.DbNull },
+      });
       const fields = changed({ rootCause: "สาเหตุ", actionTaken: "การแก้ไข", outcome: "ผลการแก้ไข" }, action, actionUpdate);
-      if (residual.likelihood !== likelihood || residual.impact !== impact || action.outcome !== outcome) {
-        // คำนวณเกณฑ์ใหม่เพื่ออ้างอิง แต่คงคำตัดสิน (needsCommittee) เดิมไว้ เพราะสถานะเรื่องไม่เปลี่ยน
-        const triggers = committeeTriggers({ score, likelihood, impact, recurrenceCount: residual.recurrenceCount, outcome }, settings);
-        await tx.riskAssessment.update({
-          where: { id: residual.id },
-          data: { likelihood, impact, score, level: levelOf(score), triggers, systemSuggested: triggers.length > 0 },
-        });
-        if (residual.likelihood !== likelihood || residual.impact !== impact) fields.push(`ประเมินหลังแก้ไข ${likelihood}×${impact}=${score}`);
+      if (JSON.stringify(parseMeasures(action.measures)) !== JSON.stringify(measures)) fields.push("มาตรการแก้ไขและป้องกัน");
+
+      // ผลการแก้ไขเปลี่ยน → คำนวณเกณฑ์ของการประเมินรอบนี้ใหม่เพื่ออ้างอิง (คงคำตัดสินเดิม เพราะสถานะเรื่องไม่เปลี่ยน)
+      if (action.outcome !== outcome) {
+        const residual = await tx.riskAssessment.findFirst({ where: { reportId, stage: "RESIDUAL", round: action.round } });
+        if (residual) {
+          const triggers = committeeTriggers(
+            { score: residual.score, likelihood: residual.likelihood, impact: residual.impact, recurrenceCount: residual.recurrenceCount, outcome },
+            settings,
+          );
+          await tx.riskAssessment.update({ where: { id: residual.id }, data: { triggers, systemSuggested: triggers.length > 0 } });
+        }
       }
       const f = await syncFiles(tx, reportId, "IN_PROGRESS", user, stored, removeIds);
-      await logEdit(tx, reportId, user, "แก้ไข + ประเมิน", fields, f.note);
+      await logEdit(tx, reportId, user, "หน่วยงานแก้ไข", fields, f.note);
       return f.removedKeys;
     }),
   );
+}
+
+/* ---------------- ขั้นประเมิน ---------------- */
+
+/** แก้คะแนนประเมินหลังแก้ไขรอบล่าสุด (คงคำตัดสินเข้า / ไม่เข้าคณะกรรมการเดิม) */
+export async function editResidual(input: { reportId: number; likelihood: number; impact: number }): Promise<ActionResult> {
+  const user = await editor();
+  const { likelihood, impact } = input;
+  if (!isScale(likelihood) || !isScale(impact)) return fail("กรุณาประเมินโอกาสเกิดและผลกระทบ (1–5)");
+  const settings = await getRiskSettings();
+  const score = calcScore(likelihood, impact);
+  try {
+    await prisma.$transaction(async (tx) => {
+      const residual = await tx.riskAssessment.findFirst({ where: { reportId: input.reportId, stage: "RESIDUAL" }, orderBy: { round: "desc" } });
+      if (!residual) throw new WorkflowError("ยังไม่มีผลการประเมินให้แก้");
+      if (residual.likelihood === likelihood && residual.impact === impact) return;
+      const action = await tx.actionReport.findFirst({ where: { reportId: input.reportId, round: residual.round } });
+      const triggers = committeeTriggers(
+        { score, likelihood, impact, recurrenceCount: residual.recurrenceCount, outcome: action?.outcome },
+        settings,
+      );
+      await tx.riskAssessment.update({
+        where: { id: residual.id },
+        data: { likelihood, impact, score, level: levelOf(score), triggers, systemSuggested: triggers.length > 0 },
+      });
+      await logEdit(tx, input.reportId, user, "ประเมิน", [`ประเมินหลังแก้ไข ${likelihood}×${impact}=${score}`]);
+    });
+  } catch (e) {
+    return fail(errorMessage(e));
+  }
+  revalidatePath("/", "layout");
+  return { ok: true };
 }
 
 /* ---------------- มติกรรมการ / สรุปตอนปิด ---------------- */

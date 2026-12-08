@@ -19,5 +19,5 @@ export default async function MeetingPage({ params }: { params: Promise<{ id: st
   const onAgenda = new Set(meeting.agenda.map((a) => a.reportId));
   const addable = pending.filter((p) => !onAgenda.has(p.id)).map((p) => ({ id: p.id, code: p.code, title: p.title }));
 
-  return <MeetingView meeting={meeting} canManage={canManage} addable={addable} />;
+  return <MeetingView meeting={meeting} canManage={canManage} canDelete={hasRole(user, "ADMIN")} addable={addable} />;
 }

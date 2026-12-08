@@ -7,13 +7,15 @@ import type { UploadFile } from "antd";
 import dayjs, { type Dayjs } from "dayjs";
 import { Pencil } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import toast from "react-hot-toast";
-import { editClosing, editDecision, editReferral, editReportInfo, editResult, editScreening } from "@/actions/edit";
+import { editAction, editClosing, editDecision, editReferral, editReportInfo, editResidual, editScreening } from "@/actions/edit";
 import RiskBadge from "@/components/risk-badge";
 import RiskScalePicker from "@/components/risk-scale-picker";
 import CategoryFields, { type CategoryOption } from "@/components/reports/category-fields";
 import LookupFields from "@/components/reports/lookup-fields";
+import { MeasuresField, measuresJson } from "@/components/reports/measures-field";
+import { parseMeasures, type Measure } from "@/lib/measures";
 import { appendDetails, type LookupOptions, type ReportDetailValues, type TextField } from "@/lib/lookups";
 import type { RegisterRow } from "@/lib/queries";
 
@@ -42,6 +44,15 @@ function EditModal<V extends object>({
   const [saving, setSaving] = useState(false);
   const [form] = Form.useForm<V>();
   const router = useRouter();
+  // form instance อยู่ข้ามการเปิดแต่ละครั้ง: ทุกครั้งที่เปิดล้างค่าที่ค้าง (เช่น ไฟล์ที่ติ๊กจะลบแล้วกดยกเลิก) แล้วใส่ข้อมูลล่าสุดของเรื่อง
+  // ไม่ใช้ preserve={false} เพราะใน StrictMode (dev) antd ล้างค่าในรายการ Form.List (รายละเอียดมาตรการ) ตอน mount ซ้ำ
+  // initialValues สร้างใหม่ทุก render จึงไม่ใส่ใน deps กันทับค่าที่กำลังพิมพ์
+  useEffect(() => {
+    if (!open) return;
+    form.resetFields();
+    form.setFieldsValue(initialValues as Parameters<typeof form.setFieldsValue>[0]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, form]);
 
   const onOk = async () => {
     const v = await form.validateFields();
@@ -76,7 +87,7 @@ function EditModal<V extends object>({
         destroyOnHidden
       >
         <p className="mt-0 text-xs text-ink-muted">การแก้ไขจะบันทึกลงประวัติของเรื่องว่าใครแก้อะไร</p>
-        <Form<V> form={form} layout="vertical" requiredMark="optional" preserve={false} initialValues={initialValues}>
+        <Form<V> form={form} layout="vertical" requiredMark="optional" initialValues={initialValues}>
           {typeof children === "function" ? children(form) : children}
         </Form>
       </Modal>
@@ -428,44 +439,42 @@ export function EditReferral({
   );
 }
 
-/* ---------------- แก้ไข + ประเมิน ---------------- */
+/* ---------------- หน่วยงานแก้ไข ---------------- */
 
-type ResultV = {
+type ActionV = {
   rootCause?: string;
   actionTaken: string;
   outcome: "RESOLVED" | "UNRESOLVED";
-  likelihood: number;
-  impact: number;
+  measures?: Measure[];
   removeIds?: number[];
 };
 
-export function EditResult({
+export function EditAction({
   reportId,
   initial,
   attachments,
   accept,
 }: {
   reportId: number;
-  initial: { rootCause: string | null; actionTaken: string; outcome: "RESOLVED" | "UNRESOLVED"; likelihood: number; impact: number };
+  initial: { rootCause: string | null; actionTaken: string; outcome: "RESOLVED" | "UNRESOLVED"; measures: unknown };
   attachments: FileItem[];
   accept: string;
 }) {
   const [files, setFiles] = useState<UploadFile[]>([]);
   return (
-    <EditModal<ResultV>
-      title="แก้ไขผลการแก้ไขและการประเมิน"
+    <EditModal<ActionV>
+      title="แก้ไขผลการแก้ไขของหน่วยงาน"
       width={720}
-      initialValues={{ ...initial, rootCause: initial.rootCause ?? "" }}
+      initialValues={{ ...initial, rootCause: initial.rootCause ?? "", measures: parseMeasures(initial.measures) }}
       onSubmit={(v) => {
         const fd = new FormData();
         fd.set("reportId", String(reportId));
         fd.set("rootCause", v.rootCause ?? "");
         fd.set("actionTaken", v.actionTaken);
         fd.set("outcome", v.outcome);
-        fd.set("likelihood", String(v.likelihood));
-        fd.set("impact", String(v.impact));
+        fd.set("measures", measuresJson(v.measures));
         appendFiles(fd, files, v.removeIds);
-        return editResult(fd);
+        return editAction(fd);
       }}
     >
       <p className="mt-0 text-xs text-ink-muted">แก้ข้อมูลอย่างเดียว ไม่เปลี่ยนสถานะเรื่องหรือคำตัดสินว่าเข้า/ไม่เข้าคณะกรรมการที่บันทึกไว้แล้ว</p>
@@ -475,6 +484,7 @@ export function EditResult({
       <Form.Item name="actionTaken" label="การแก้ไข" rules={[{ required: true, message: "กรุณาระบุ" }]}>
         <Input.TextArea rows={3} maxLength={5000} />
       </Form.Item>
+      <MeasuresField />
       <Form.Item name="outcome" label="ผลการแก้ไข" rules={[{ required: true }]}>
         <Radio.Group
           options={[
@@ -483,6 +493,21 @@ export function EditResult({
           ]}
         />
       </Form.Item>
+      <FilesField existing={attachments} files={files} setFiles={setFiles} accept={accept} />
+    </EditModal>
+  );
+}
+
+/* ---------------- ประเมิน ---------------- */
+
+export function EditResidual({ reportId, initial }: { reportId: number; initial: { likelihood: number; impact: number } }) {
+  return (
+    <EditModal<{ likelihood: number; impact: number }>
+      title="แก้ไขการประเมินหลังแก้ไข"
+      initialValues={initial}
+      onSubmit={(v) => editResidual({ reportId, likelihood: v.likelihood, impact: v.impact })}
+    >
+      <p className="mt-0 text-xs text-ink-muted">แก้คะแนนอย่างเดียว ไม่เปลี่ยนสถานะเรื่องหรือคำตัดสินว่าเข้า/ไม่เข้าคณะกรรมการที่บันทึกไว้แล้ว</p>
       <Row gutter={16}>
         <Col xs={24} md={12}>
           <Form.Item name="likelihood" label="โอกาสเกิด (หลังแก้ไข)" rules={[{ required: true }]}>
@@ -495,7 +520,6 @@ export function EditResult({
           </Form.Item>
         </Col>
       </Row>
-      <FilesField existing={attachments} files={files} setFiles={setFiles} accept={accept} />
     </EditModal>
   );
 }

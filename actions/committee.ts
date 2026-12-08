@@ -74,6 +74,52 @@ export async function removeFromAgenda(meetingId: number, reportId: number): Pro
   return { ok: true };
 }
 
+/** แก้ครั้งที่ / วันเวลาประชุม — มติที่บันทึกแล้วใช้วันที่ประชุมเป็นวันที่มติ จึงปรับตามด้วย */
+export async function updateMeeting(input: { meetingId: number; meetingNo: string; meetingDate: string }): Promise<ActionResult> {
+  await requireRole("SECRETARY", "ADMIN");
+  const id = int(input.meetingId);
+  const meetingNo = input.meetingNo?.trim().slice(0, 100);
+  const meetingDate = date(input.meetingDate);
+  if (id == null) return fail("ไม่พบการประชุม");
+  if (!meetingNo) return fail("กรุณาระบุครั้งที่ประชุม");
+  if (!meetingDate) return fail("กรุณาระบุวันที่ประชุม");
+
+  try {
+    await prisma.$transaction(async (tx) => {
+      const found = await tx.committeeMeeting.findUnique({ where: { id }, select: { id: true } });
+      if (!found) throw new WorkflowError("ไม่พบการประชุม");
+      await tx.committeeMeeting.update({ where: { id }, data: { meetingNo, meetingDate } });
+      await tx.committeeDecision.updateMany({ where: { meetingId: id }, data: { decidedAt: meetingDate } });
+    });
+  } catch (e) {
+    return fail(errorMessage(e));
+  }
+  refresh();
+  return { ok: true };
+}
+
+/** เลื่อนลำดับวาระขึ้น / ลง (สลับกับวาระข้างเคียง แล้วเรียงเลขใหม่ 1..n) */
+export async function moveAgenda(meetingId: number, reportId: number, dir: "up" | "down"): Promise<ActionResult> {
+  await requireRole("SECRETARY", "ADMIN");
+  try {
+    await prisma.$transaction(async (tx) => {
+      const items = await tx.agendaItem.findMany({ where: { meetingId }, orderBy: [{ order: "asc" }, { id: "asc" }] });
+      const i = items.findIndex((a) => a.reportId === reportId);
+      if (i < 0) throw new WorkflowError("ไม่พบเรื่องนี้ในวาระ");
+      const j = dir === "up" ? i - 1 : i + 1;
+      if (j < 0 || j >= items.length) return;
+      [items[i], items[j]] = [items[j], items[i]];
+      for (const [k, a] of items.entries()) {
+        if (a.order !== k + 1) await tx.agendaItem.update({ where: { id: a.id }, data: { order: k + 1 } });
+      }
+    });
+  } catch (e) {
+    return fail(errorMessage(e));
+  }
+  refresh();
+  return { ok: true };
+}
+
 /* ---------------- รายงานการประชุม (import ไฟล์) ---------------- */
 
 export async function uploadMinutes(formData: FormData): Promise<ActionResult> {
@@ -183,6 +229,39 @@ export async function recordDecision(input: DecisionRecordInput): Promise<Action
   } catch (e) {
     return fail(errorMessage(e));
   }
+  refresh();
+  return { ok: true };
+}
+
+/* ---------------- ลบการประชุม (ADMIN) ---------------- */
+
+/**
+ * ลบการประชุมที่ยังไม่มีมติ: วาระถูกลบตาม (เรื่องกลับไปรอเข้าที่ประชุม) และลบไฟล์รายงานการประชุม
+ * ถ้าบันทึกมติแล้วลบไม่ได้ เพราะมติเป็นที่มาของการปิดเรื่อง
+ */
+export async function deleteMeeting(meetingId: number): Promise<ActionResult> {
+  const user = await requireRole("ADMIN");
+  const id = int(meetingId);
+  if (id == null) return fail("ไม่พบการประชุม");
+  const meeting = await prisma.committeeMeeting.findUnique({
+    where: { id },
+    select: { id: true, meetingNo: true, minutesKey: true, _count: { select: { decisions: true } } },
+  });
+  if (!meeting) return fail("ไม่พบการประชุม");
+  if (meeting._count.decisions) return fail(`การประชุมนี้บันทึกมติแล้ว ${meeting._count.decisions} เรื่อง ลบไม่ได้`);
+
+  try {
+    // นับมติซ้ำใน transaction กันกรณีมีคนบันทึกมติระหว่างนี้
+    await prisma.$transaction(async (tx) => {
+      if (await tx.committeeDecision.count({ where: { meetingId: id } })) throw new WorkflowError("การประชุมนี้บันทึกมติแล้ว ลบไม่ได้");
+      await tx.agendaItem.deleteMany({ where: { meetingId: id } });
+      await tx.committeeMeeting.delete({ where: { id } });
+    });
+  } catch (e) {
+    return fail(errorMessage(e));
+  }
+  if (meeting.minutesKey) await removeFiles([meeting.minutesKey]);
+  console.info(`[deleteMeeting] ครั้งที่ ${meeting.meetingNo} ลบโดยผู้ใช้ #${user.id}`);
   refresh();
   return { ok: true };
 }

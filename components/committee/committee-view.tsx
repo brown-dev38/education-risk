@@ -11,6 +11,7 @@ import RiskBadge from "@/components/risk-badge";
 import { fmtDateTime } from "@/lib/format";
 import type { MeetingRow, ReportListRow } from "@/lib/queries";
 import CreateMeetingModal from "./create-meeting-modal";
+import DeleteMeetingButton from "./delete-meeting-button";
 
 type PendingRow = ReportListRow & { meetings: { id: number; meetingNo: string }[] };
 
@@ -19,11 +20,13 @@ export default function CommitteeView({
   pending,
   watch,
   canManage,
+  canDelete,
 }: {
   meetings: MeetingRow[];
   pending: PendingRow[];
   watch: ReportListRow[];
   canManage: boolean;
+  canDelete: boolean;
 }) {
   const [open, setOpen] = useState(false);
 
@@ -69,6 +72,19 @@ export default function CommitteeView({
         </span>
       ),
     },
+    ...(canDelete
+      ? [
+          {
+            title: "",
+            key: "actions",
+            width: 56,
+            align: "center" as const,
+            render: (_: unknown, m: MeetingRow) => (
+              <DeleteMeetingButton meetingId={m.id} meetingNo={m.meetingNo} decisionCount={m.decisionCount} compact />
+            ),
+          },
+        ]
+      : []),
   ];
 
   const pendingCols: TableColumnsType<PendingRow> = [

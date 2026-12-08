@@ -1,12 +1,12 @@
 "use client";
 
 import { Alert, Button, Card, Collapse, Empty, Popconfirm, Select, Upload } from "antd";
-import { ArrowLeft, FileText, Siren, Upload as UploadIcon } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, FileText, Siren, Upload as UploadIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import toast from "react-hot-toast";
-import { addToAgenda, removeFromAgenda, uploadMinutes } from "@/actions/committee";
+import { addToAgenda, moveAgenda, removeFromAgenda, uploadMinutes } from "@/actions/committee";
 import RiskBadge from "@/components/risk-badge";
 import StatusBadge from "@/components/status-badge";
 import { STATUS_META } from "@/lib/constants";
@@ -14,14 +14,18 @@ import { fmtDateTime, fmtSize } from "@/lib/format";
 import type { MeetingDetail } from "@/lib/queries";
 import { TRIGGER_LABEL, type CommitteeTrigger } from "@/lib/risk";
 import DecisionRecordForm from "./decision-record-form";
+import DeleteMeetingButton from "./delete-meeting-button";
+import EditMeetingButton from "./edit-meeting-modal";
 
 export default function MeetingView({
   meeting,
   canManage,
+  canDelete,
   addable,
 }: {
   meeting: MeetingDetail;
   canManage: boolean;
+  canDelete: boolean;
   addable: { id: number; code: string; title: string }[];
 }) {
   const router = useRouter();
@@ -43,11 +47,23 @@ export default function MeetingView({
         <Link href="/committee" className="mb-2 inline-flex items-center gap-1 text-sm text-ink-muted! hover:text-primary!">
           <ArrowLeft size={14} /> วาระคณะกรรมการ
         </Link>
-        <h2 className="m-0 text-xl font-semibold text-green-dark">การประชุมคณะกรรมการ ครั้งที่ {meeting.meetingNo}</h2>
-        <p className="m-0 mt-1 text-sm text-ink-muted">
-          {fmtDateTime(meeting.meetingDate)} · {meeting.agenda.length} วาระ · บันทึกมติแล้ว {meeting.decisions.length} · จัดโดย{" "}
-          {meeting.createdBy.name}
-        </p>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="m-0 text-xl font-semibold text-green-dark">การประชุมคณะกรรมการ ครั้งที่ {meeting.meetingNo}</h2>
+            <p className="m-0 mt-1 text-sm text-ink-muted">
+              {fmtDateTime(meeting.meetingDate)} · {meeting.agenda.length} วาระ · บันทึกมติแล้ว {meeting.decisions.length} · จัดโดย{" "}
+              {meeting.createdBy.name}
+            </p>
+          </div>
+          {(canManage || canDelete) && (
+            <div className="flex flex-wrap gap-2">
+              {canManage && <EditMeetingButton meeting={meeting} />}
+              {canDelete && (
+                <DeleteMeetingButton meetingId={meeting.id} meetingNo={meeting.meetingNo} decisionCount={meeting.decisions.length} />
+              )}
+            </div>
+          )}
+        </div>
       </div>
 
       <MinutesCard meeting={meeting} canManage={canManage} />
@@ -103,17 +119,41 @@ export default function MeetingView({
                 </span>
               }
               extra={
-                decision ? (
-                  <StatusBadge tone="success">บันทึกมติแล้ว</StatusBadge>
-                ) : canManage ? (
-                  <Popconfirm title="ถอดเรื่องนี้ออกจากวาระ?" onConfirm={() => run(() => removeFromAgenda(meeting.id, r.id), "ถอดออกจากวาระแล้ว")}>
-                    <Button size="small" type="text" danger>
-                      ถอดออก
-                    </Button>
-                  </Popconfirm>
-                ) : (
-                  <StatusBadge tone={STATUS_META[r.status].tone}>{STATUS_META[r.status].label}</StatusBadge>
-                )
+                <span className="flex items-center gap-1">
+                  {canManage && meeting.agenda.length > 1 && (
+                    <>
+                      <Button
+                        size="small"
+                        type="text"
+                        icon={<ArrowUp size={14} />}
+                        disabled={idx === 0 || pending}
+                        aria-label="เลื่อนวาระขึ้น"
+                        title="เลื่อนขึ้น"
+                        onClick={() => run(() => moveAgenda(meeting.id, r.id, "up"), "เลื่อนวาระแล้ว")}
+                      />
+                      <Button
+                        size="small"
+                        type="text"
+                        icon={<ArrowDown size={14} />}
+                        disabled={idx === meeting.agenda.length - 1 || pending}
+                        aria-label="เลื่อนวาระลง"
+                        title="เลื่อนลง"
+                        onClick={() => run(() => moveAgenda(meeting.id, r.id, "down"), "เลื่อนวาระแล้ว")}
+                      />
+                    </>
+                  )}
+                  {decision ? (
+                    <StatusBadge tone="success">บันทึกมติแล้ว</StatusBadge>
+                  ) : canManage ? (
+                    <Popconfirm title="ถอดเรื่องนี้ออกจากวาระ?" onConfirm={() => run(() => removeFromAgenda(meeting.id, r.id), "ถอดออกจากวาระแล้ว")}>
+                      <Button size="small" type="text" danger>
+                        ถอดออก
+                      </Button>
+                    </Popconfirm>
+                  ) : (
+                    <StatusBadge tone={STATUS_META[r.status].tone}>{STATUS_META[r.status].label}</StatusBadge>
+                  )}
+                </span>
               }
             >
               <div className="grid gap-4 text-sm md:grid-cols-3">

@@ -11,11 +11,14 @@ export default function RiskMatrix({
   counts,
   unit = "เรื่อง",
   highlight,
+  onCellClick,
 }: {
   counts: [number, number, number][];
   unit?: string;
   /** [likelihood, impact] ที่จะเน้น */
   highlight?: [number, number];
+  /** คลิกช่องที่มีข้อมูลเพื่อดูรายการ (ไม่ส่ง = ดูอย่างเดียว) */
+  onCellClick?: (likelihood: number, impact: number) => void;
 }) {
   const lookup = new Map(counts.map(([l, i, n]) => [`${l}-${i}`, n]));
 
@@ -28,7 +31,7 @@ export default function RiskMatrix({
         <div className="flex-1">
           <div className="grid grid-cols-[20px_repeat(5,1fr)] gap-0.5">
             {[...AXIS].reverse().map((impact) => (
-              <Row key={impact} impact={impact} lookup={lookup} unit={unit} highlight={highlight} />
+              <Row key={impact} impact={impact} lookup={lookup} unit={unit} highlight={highlight} onCellClick={onCellClick} />
             ))}
             <div />
             {AXIS.map((l) => (
@@ -58,11 +61,13 @@ function Row({
   lookup,
   unit,
   highlight,
+  onCellClick,
 }: {
   impact: number;
   lookup: Map<string, number>;
   unit: string;
   highlight?: [number, number];
+  onCellClick?: (likelihood: number, impact: number) => void;
 }) {
   return (
     <>
@@ -72,13 +77,28 @@ function Row({
         const level = riskLevelOf(score);
         const meta = RISK_LEVEL_META[level];
         const n = lookup.get(`${likelihood}-${impact}`) ?? 0;
+        const clickable = !!onCellClick && n > 0;
         return (
           <Tooltip
             key={likelihood}
-            title={`โอกาสเกิด ${likelihood} × ผลกระทบ ${impact} = ${score} (${meta.label}) · ${n} ${unit}`}
+            title={`โอกาสเกิด ${likelihood} × ผลกระทบ ${impact} = ${score} (${meta.label}) · ${n} ${unit}${clickable ? " · คลิกเพื่อดูรายการ" : ""}`}
           >
             <div
-              className={`flex aspect-[4/3] cursor-default items-center justify-center rounded-md text-sm font-semibold transition-shadow hover:ring-2 hover:ring-primary ${
+              role={clickable ? "button" : undefined}
+              tabIndex={clickable ? 0 : undefined}
+              aria-label={clickable ? `ดู ${n} ${unit} ที่โอกาสเกิด ${likelihood} ผลกระทบ ${impact}` : undefined}
+              onClick={clickable ? () => onCellClick(likelihood, impact) : undefined}
+              onKeyDown={
+                clickable
+                  ? (e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        onCellClick(likelihood, impact);
+                      }
+                    }
+                  : undefined
+              }
+              className={`flex aspect-[4/3] items-center justify-center rounded-md text-sm font-semibold transition-shadow hover:ring-2 hover:ring-primary focus-visible:ring-2 focus-visible:ring-green-dark focus-visible:outline-none ${clickable ? "cursor-pointer" : "cursor-default"} ${
                 highlight?.[0] === likelihood && highlight?.[1] === impact ? "ring-3 ring-green-dark" : ""
               }`}
               style={{ background: meta.bg, color: meta.fg, opacity: n || highlight ? 1 : 0.55 }}

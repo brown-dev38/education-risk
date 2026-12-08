@@ -254,6 +254,8 @@ model ActionReport {
   rootCause   String?       @db.Text
   actionTaken String        @db.Text
   outcome     ActionOutcome
+  /// มาตรการแก้ไขและป้องกัน [{ type: "CORRECTIVE" | "PREVENTIVE", detail }]
+  measures    Json?
   createdById Int
   createdBy   User          @relation(fields: [createdById], references: [id])
   createdAt   DateTime      @default(now())

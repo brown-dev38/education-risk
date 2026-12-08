@@ -1,32 +1,21 @@
 "use client";
 
-// เลขานุการบันทึกผลการแก้ไขแทนหน่วยงาน + ประเมินหลังแก้ไข + เลือกปิดเรื่องหรือเข้าคณะกรรมการ (ฟอร์มเดียว)
+// ขั้นหน่วยงานแก้ไข (ผลการแก้ไข + มาตรการแก้ไขและป้องกัน) และขั้นประเมิน (Risk Matrix หลังแก้ไข + ตัดสินใจ) แยกเป็นคนละฟอร์ม
 
 import { Alert, Button, Checkbox, Col, Form, Input, Radio, Row, Upload } from "antd";
-import type { UploadFile } from "antd";
+import type { FormInstance, UploadFile } from "antd";
 import { CheckCircle2, Gavel, Paperclip, XCircle } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import toast from "react-hot-toast";
-import { recordResult } from "@/actions/handling";
+import { assessResult, recordAction } from "@/actions/handling";
 import RiskBadge from "@/components/risk-badge";
 import RiskScalePicker from "@/components/risk-scale-picker";
+import { MeasuresField, measuresJson } from "@/components/reports/measures-field";
+import type { Measure } from "@/lib/measures";
 import { committeeTriggers, suggestLikelihood, TRIGGER_LABEL, type RiskSettings } from "@/lib/risk";
 
 const MAX_MB = 10;
-
-type Values = {
-  rootCause?: string;
-  actionTaken: string;
-  outcome: "RESOLVED" | "UNRESOLVED";
-  likelihood: number;
-  impact: number;
-  toCommittee: boolean;
-  reason?: string;
-  closingSummary?: string;
-  messageToReporter?: string;
-  updateRegister: boolean;
-};
 
 function H({ n, children }: { n: number; children: React.ReactNode }) {
   return (
@@ -36,66 +25,45 @@ function H({ n, children }: { n: number; children: React.ReactNode }) {
   );
 }
 
-export function RecordResultForm({
+/* ---------------- 1. หน่วยงานแก้ไข ---------------- */
+
+type ActionValues = {
+  rootCause?: string;
+  actionTaken: string;
+  outcome: "RESOLVED" | "UNRESOLVED";
+  measures?: Measure[];
+};
+
+export function RecordActionForm({
   reportId,
   departmentName,
-  initialScore,
-  recurrenceNow,
-  hasRegister,
-  settings,
   accept,
   maxFiles,
 }: {
   reportId: number;
   departmentName: string | null;
-  initialScore: number | null;
-  recurrenceNow: number;
-  hasRegister: boolean;
-  settings: RiskSettings;
   accept: string;
   maxFiles: number;
 }) {
-  const [form] = Form.useForm<Values>();
+  const [form] = Form.useForm<ActionValues>();
   const router = useRouter();
   const [files, setFiles] = useState<UploadFile[]>([]);
   const [saving, setSaving] = useState(false);
 
-  const outcome = Form.useWatch("outcome", form);
-  const likelihood = Form.useWatch("likelihood", form);
-  const impact = Form.useWatch("impact", form);
-  const toCommittee = Form.useWatch("toCommittee", form);
-  const [touchedDecision, setTouchedDecision] = useState(false);
-
-  const score = likelihood && impact ? likelihood * impact : null;
-  const triggers = score != null && outcome ? committeeTriggers({ score, likelihood, impact, recurrenceCount: recurrenceNow, outcome }, settings) : [];
-  const suggested = score != null && outcome ? triggers.length > 0 : undefined;
-  const overridden = suggested !== undefined && toCommittee !== undefined && toCommittee !== suggested;
-
-  // ตั้งคำตอบตามที่ระบบเสนอ จนกว่าผู้ใช้จะเลือกเอง
-  useEffect(() => {
-    if (suggested !== undefined && !touchedDecision) form.setFieldValue("toCommittee", suggested);
-  }, [suggested, touchedDecision, form]);
-
-  const onFinish = async (v: Values) => {
+  const onFinish = async (v: ActionValues) => {
     const fd = new FormData();
     fd.set("reportId", String(reportId));
     fd.set("rootCause", v.rootCause ?? "");
     fd.set("actionTaken", v.actionTaken);
     fd.set("outcome", v.outcome);
-    fd.set("likelihood", String(v.likelihood));
-    fd.set("impact", String(v.impact));
-    fd.set("toCommittee", String(!!v.toCommittee));
-    fd.set("reason", v.reason ?? "");
-    fd.set("closingSummary", v.closingSummary ?? "");
-    fd.set("messageToReporter", v.messageToReporter ?? "");
-    fd.set("updateRegister", String(hasRegister && !!v.updateRegister));
+    fd.set("measures", measuresJson(v.measures));
     for (const f of files) if (f.originFileObj) fd.append("files", f.originFileObj);
 
     setSaving(true);
     try {
-      const res = await recordResult(fd);
+      const res = await recordAction(fd);
       if (!res.ok) return void toast.error(res.error);
-      toast.success(res.closed ? "บันทึกผลและปิดเรื่องแล้ว แจ้งผู้รายงานแล้ว" : "บันทึกผลแล้ว ส่งเข้าวาระคณะกรรมการ");
+      toast.success("บันทึกผลการแก้ไขแล้ว ขั้นถัดไป: ประเมิน");
       router.refresh();
     } catch {
       toast.error("บันทึกไม่สำเร็จ (ไฟล์อาจใหญ่เกินไป)");
@@ -105,14 +73,7 @@ export function RecordResultForm({
   };
 
   return (
-    <Form<Values>
-      form={form}
-      layout="vertical"
-      requiredMark="optional"
-      disabled={saving}
-      onFinish={onFinish}
-      initialValues={{ updateRegister: false }}
-    >
+    <Form<ActionValues> form={form} layout="vertical" requiredMark="optional" disabled={saving} onFinish={onFinish}>
       <H n={1}>ผลการแก้ไขของ{departmentName ?? "หน่วยงาน"}</H>
       <Form.Item name="rootCause" label="สาเหตุของปัญหา">
         <Input.TextArea rows={2} maxLength={5000} />
@@ -120,6 +81,7 @@ export function RecordResultForm({
       <Form.Item name="actionTaken" label="การแก้ไขที่หน่วยงานดำเนินการ" rules={[{ required: true, message: "กรุณาระบุการแก้ไข" }]}>
         <Input.TextArea rows={3} maxLength={5000} />
       </Form.Item>
+      <MeasuresField />
       <Form.Item name="outcome" label="ผลการแก้ไข" rules={[{ required: true, message: "กรุณาเลือก" }]}>
         <Radio.Group>
           <Radio value="RESOLVED">
@@ -156,10 +118,97 @@ export function RecordResultForm({
         </Upload.Dragger>
       </Form.Item>
 
-      <H n={2}>ประเมิน Risk Matrix หลังแก้ไข</H>
+      <div className="flex justify-end border-t border-line pt-4">
+        <Button type="primary" htmlType="submit" loading={saving}>
+          บันทึกผลการแก้ไข
+        </Button>
+      </div>
+    </Form>
+  );
+}
+
+/* ---------------- 2. ประเมิน ---------------- */
+
+type AssessValues = {
+  likelihood: number;
+  impact: number;
+  toCommittee: boolean;
+  reason?: string;
+  closingSummary?: string;
+  messageToReporter?: string;
+  updateRegister: boolean;
+};
+
+export function AssessForm({
+  reportId,
+  outcome,
+  initialScore,
+  recurrenceNow,
+  hasRegister,
+  settings,
+}: {
+  reportId: number;
+  /** ผลการแก้ไขที่หน่วยงานบันทึกไว้ */
+  outcome: "RESOLVED" | "UNRESOLVED";
+  initialScore: number | null;
+  recurrenceNow: number;
+  hasRegister: boolean;
+  settings: RiskSettings;
+}) {
+  const [form] = Form.useForm<AssessValues>();
+  const router = useRouter();
+  const [saving, setSaving] = useState(false);
+
+  const likelihood = Form.useWatch("likelihood", form);
+  const impact = Form.useWatch("impact", form);
+  const toCommittee = Form.useWatch("toCommittee", form);
+  const [touchedDecision, setTouchedDecision] = useState(false);
+
+  const score = likelihood && impact ? likelihood * impact : null;
+  const triggers = score != null ? committeeTriggers({ score, likelihood, impact, recurrenceCount: recurrenceNow, outcome }, settings) : [];
+  const suggested = score != null ? triggers.length > 0 : undefined;
+  const overridden = suggested !== undefined && toCommittee !== undefined && toCommittee !== suggested;
+
+  useSuggestedDecision(form, suggested, touchedDecision);
+
+  const onFinish = async (v: AssessValues) => {
+    setSaving(true);
+    try {
+      const res = await assessResult({
+        reportId,
+        likelihood: v.likelihood,
+        impact: v.impact,
+        toCommittee: !!v.toCommittee,
+        reason: v.reason,
+        closingSummary: v.closingSummary,
+        messageToReporter: v.messageToReporter,
+        updateRegister: hasRegister && !!v.updateRegister,
+      });
+      if (!res.ok) return void toast.error(res.error);
+      toast.success(res.closed ? "ประเมินและปิดเรื่องแล้ว แจ้งผู้รายงานแล้ว" : "ประเมินแล้ว ส่งเข้าวาระคณะกรรมการ");
+      router.refresh();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Form<AssessValues>
+      form={form}
+      layout="vertical"
+      requiredMark="optional"
+      disabled={saving}
+      onFinish={onFinish}
+      initialValues={{ updateRegister: false }}
+    >
+      <H n={1}>ประเมิน Risk Matrix หลังแก้ไข</H>
       <div className="mb-4 rounded-lg bg-mint p-3 text-sm text-ink">
-        ตอนคัดกรอง <RiskBadge score={initialScore} /> · เกิดซ้ำ {settings.recurrenceWindowDays} วันล่าสุด <b>{recurrenceNow}</b> ครั้ง
-        (โอกาสเกิดที่ระบบเสนอ <b>{suggestLikelihood(recurrenceNow, settings.recurrenceWindowDays)}</b>)
+        ตอนคัดกรอง <RiskBadge score={initialScore} /> · ผลการแก้ไข{" "}
+        <b className={outcome === "RESOLVED" ? "text-[#2c6b3c]" : "text-error-text"}>
+          {outcome === "RESOLVED" ? "ยุติปัญหาได้" : "ยุติปัญหาไม่ได้"}
+        </b>{" "}
+        · เกิดซ้ำ {settings.recurrenceWindowDays} วันล่าสุด <b>{recurrenceNow}</b> ครั้ง (โอกาสเกิดที่ระบบเสนอ{" "}
+        <b>{suggestLikelihood(recurrenceNow, settings.recurrenceWindowDays)}</b>)
       </div>
       <Row gutter={16}>
         <Col xs={24} md={12}>
@@ -184,9 +233,9 @@ export function RecordResultForm({
         </Form.Item>
       )}
 
-      <H n={3}>ยังรุนแรง เกิดบ่อย หรือยุติปัญหาไม่ได้?</H>
+      <H n={2}>ยังรุนแรง เกิดบ่อย หรือยุติปัญหาไม่ได้?</H>
       {suggested === undefined ? (
-        <p className="mt-0 text-sm text-ink-muted">เลือกผลการแก้ไขและประเมินคะแนนก่อน ระบบจะเสนอคำตอบให้</p>
+        <p className="mt-0 text-sm text-ink-muted">ประเมินคะแนนก่อน ระบบจะเสนอคำตอบให้</p>
       ) : (
         <Alert
           type={suggested ? "warning" : "success"}
@@ -227,9 +276,16 @@ export function RecordResultForm({
 
       <div className="flex justify-end border-t border-line pt-4">
         <Button type="primary" htmlType="submit" loading={saving} danger={toCommittee === true}>
-          {toCommittee ? "บันทึกผลและส่งเข้าคณะกรรมการ" : "บันทึกผลและปิดเรื่อง"}
+          {toCommittee ? "บันทึกการประเมินและส่งเข้าคณะกรรมการ" : "บันทึกการประเมินและปิดเรื่อง"}
         </Button>
       </div>
     </Form>
   );
+}
+
+/** ตั้งคำตอบ "เข้าคณะกรรมการ?" ตามที่ระบบเสนอ จนกว่าผู้ใช้จะเลือกเอง */
+function useSuggestedDecision(form: FormInstance<AssessValues>, suggested: boolean | undefined, touched: boolean) {
+  useEffect(() => {
+    if (suggested !== undefined && !touched) form.setFieldValue("toCommittee", suggested);
+  }, [suggested, touched, form]);
 }

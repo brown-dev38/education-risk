@@ -316,6 +316,77 @@ export async function referReport(input: ReferInput): Promise<ActionResult<{ com
 }
 
 /* ------------------------------------------------------------------ */
+/* เพิ่มเข้าทะเบียนความเสี่ยง (SECRETARY, ADMIN) — เปิดรายการใหม่จากเรื่องนี้แล้วผูกไว้ */
+/* ------------------------------------------------------------------ */
+
+export type AddToRegisterInput = {
+  reportId: number;
+  title: string;
+  description: string;
+  categoryId: number;
+  ownerDepartmentId: number;
+  likelihood: number;
+  impact: number;
+};
+
+export async function addReportToRegister(input: AddToRegisterInput): Promise<ActionResult<{ riskId: number; code: string }>> {
+  const user = await requireRole("SECRETARY", "ADMIN");
+  const title = input.title?.trim().slice(0, 200);
+  const description = input.description?.trim().slice(0, 5000);
+  const categoryId = int(input.categoryId);
+  const ownerDepartmentId = int(input.ownerDepartmentId);
+  if (!title) return fail("กรุณาระบุชื่อความเสี่ยง");
+  if (!description) return fail("กรุณาระบุรายละเอียด");
+  if (categoryId == null) return fail("กรุณาเลือกหมวดความเสี่ยงหลัก");
+  if (ownerDepartmentId == null) return fail("กรุณาเลือกหน่วยงานรับผิดชอบ");
+  if (!isScale(input.likelihood) || !isScale(input.impact)) return fail("กรุณาประเมินโอกาสเกิดและผลกระทบ (1–5)");
+  const score = calcScore(input.likelihood, input.impact);
+
+  try {
+    const created = await prisma.$transaction(async (tx) => {
+      const report = await tx.riskReport.findUnique({ where: { id: input.reportId }, select: { id: true, status: true, riskId: true } });
+      if (!report) throw new WorkflowError("ไม่พบเรื่องนี้");
+      if (report.status === "CANCELLED") throw new WorkflowError("เรื่องนี้ถูกยกเลิกแล้ว");
+      if (report.riskId != null) throw new WorkflowError("เรื่องนี้ผูกกับทะเบียนแล้ว กรุณาโหลดหน้าใหม่");
+
+      const prefix = `RR-${buddhistYear()}-`;
+      const last = await tx.riskRegister.findFirst({ where: { code: { startsWith: prefix } }, orderBy: { code: "desc" }, select: { code: true } });
+      const risk = await tx.riskRegister.create({
+        data: {
+          code: nextCode("RR", last?.code, 3),
+          title,
+          description,
+          categoryId,
+          ownerDepartmentId,
+          currentLikelihood: input.likelihood,
+          currentImpact: input.impact,
+          currentScore: score,
+          currentLevel: levelOf(score),
+        },
+        select: { id: true, code: true },
+      });
+      // ผูกแบบมีเงื่อนไข กันกดซ้ำพร้อมกัน
+      const linked = await tx.riskReport.updateMany({ where: { id: report.id, riskId: null }, data: { riskId: risk.id } });
+      if (linked.count !== 1) throw new WorkflowError("เรื่องนี้ผูกกับทะเบียนแล้ว กรุณาโหลดหน้าใหม่");
+      await tx.statusHistory.create({
+        data: {
+          reportId: report.id,
+          from: report.status,
+          to: report.status,
+          actorId: user.id,
+          note: `เพิ่มเข้าทะเบียนความเสี่ยง ${risk.code} ${title} (${input.likelihood}×${input.impact}=${score})`,
+        },
+      });
+      return risk;
+    });
+    revalidatePath("/", "layout");
+    return { ok: true, riskId: created.id, code: created.code };
+  } catch (e) {
+    return fail(errorMessage(e));
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /* ธงเร่งด่วน (SECRETARY ตั้งภายหลัง / รับทราบ)                           */
 /* ------------------------------------------------------------------ */
 

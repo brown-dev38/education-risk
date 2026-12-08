@@ -1,14 +1,17 @@
 "use client";
 
-import { Alert, Button, Card, Col, Empty, Row, Segmented, Select, Tooltip } from "antd";
+import { Alert, Button, Card, Col, Empty, Modal, Row, Segmented, Select, Tooltip } from "antd";
 import { AlertTriangle, CheckCircle2, Clock, FolderOpen, Gavel, Repeat, Siren } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useState } from "react";
 import PageHeader from "@/components/page-header";
 import ReportTable from "@/components/reports/report-table";
 import RiskBadge from "@/components/risk-badge";
-import { STATUS_META, type ReportStatus } from "@/lib/constants";
+import StatusBadge from "@/components/status-badge";
+import { RISK_LEVEL_META, riskLevelOf, STATUS_META, type ReportStatus } from "@/lib/constants";
 import type { DashboardData, MatrixView } from "@/lib/queries";
+import { CategoryChart, TrendChart } from "./report-charts";
 import RiskMatrix from "./risk-matrix";
 
 // ลำดับขั้นตาม flowchart
@@ -16,13 +19,12 @@ const PIPELINE: { label: string; statuses: ReportStatus[] }[] = [
   { label: "รอคัดกรอง", statuses: ["SUBMITTED"] },
   { label: "หน่วยงานดำเนินการแก้ไข", statuses: ["IN_PROGRESS"] },
   { label: "รอคณะกรรมการ", statuses: ["COMMITTEE_REVIEW"] },
-  { label: "ส่งต่อภายนอก", statuses: ["EXTERNAL_REFERRAL"] },
 ];
 
 const VIEW_META: Record<MatrixView, { label: string; hint: string }> = {
-  open: { label: "ยังไม่ปิด", hint: "คะแนนล่าสุดของเรื่องที่ยังไม่ปิด — สิ่งที่ต้องจัดการตอนนี้" },
-  all: { label: "ทุกเรื่อง", hint: "รวมเรื่องที่ปิดแล้ว ใช้คะแนนล่าสุดของแต่ละเรื่อง (หลังแก้ไขถ้ามี)" },
-  register: { label: "ทะเบียน", hint: "ระดับล่าสุดของรายการทะเบียนที่ใช้งาน: ระดับคงเหลือ ถ้าประเมินแล้ว ไม่เช่นนั้นใช้ระดับก่อนมาตรการ (ไม่กรองตามปี)" },
+  open: { label: "เหตุการณ์", hint: "คะแนนล่าสุดของเหตุการณ์ที่ยังไม่ปิด (หลังแก้ไขถ้ามี) — ปิดเรื่องแล้วจะหายออกจากตาราง" },
+  closed: { label: "ปิดเรื่อง", hint: "คะแนนสุดท้ายของเหตุการณ์ที่ปิดเรื่องแล้ว (หลังแก้ไขถ้ามี) ไม่รวมเรื่องที่ยกเลิก / รวมเรื่องซ้ำ" },
+  register: { label: "ทะเบียนความเสี่ยง", hint: "ระดับล่าสุดของรายการทะเบียนที่ใช้งาน: ระดับคงเหลือ ถ้าประเมินแล้ว ไม่เช่นนั้นใช้ระดับก่อนมาตรการ (ไม่กรองตามปี)" },
 };
 
 export default function DashboardView({ data }: { data: DashboardData }) {
@@ -37,7 +39,7 @@ export default function DashboardView({ data }: { data: DashboardData }) {
     router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
   };
   const scopeLabel = data.year ? `ปี ${data.year} (ตามวันที่เกิดเหตุ)` : "ภาพรวมทั้งระบบ ทุกปี";
-  const views = (Object.keys(VIEW_META) as MatrixView[]).filter((v) => v !== "register" || data.staff);
+  const views = (Object.keys(VIEW_META) as MatrixView[]).filter((v) => v === "open" || data.staff);
   const count = (s: ReportStatus) => data.statusCounts[s] ?? 0;
   const total = Object.values(data.statusCounts).reduce((a, b) => a + (b ?? 0), 0);
   const closed = count("CLOSED");
@@ -47,6 +49,9 @@ export default function DashboardView({ data }: { data: DashboardData }) {
   const pipeline = PIPELINE.map((p) => ({ ...p, count: p.statuses.reduce((s, st) => s + count(st), 0) }));
   const maxStage = Math.max(1, ...pipeline.map((p) => p.count));
   const unacked = data.urgent.filter((u) => !u.acknowledged);
+  // ช่อง Risk Matrix ที่คลิกดูรายการ [likelihood, impact]
+  const [cell, setCell] = useState<[number, number] | null>(null);
+  const cellItems = cell ? (data.matrixItems[`${cell[0]}-${cell[1]}`] ?? []) : [];
 
   return (
     <div className="mx-auto flex max-w-350 flex-col gap-5">
@@ -109,6 +114,49 @@ export default function DashboardView({ data }: { data: DashboardData }) {
 
       <Row gutter={[16, 16]}>
         <Col xs={24} xl={14}>
+          <Card
+            title="แนวโน้มการรายงาน"
+            extra={
+              <span className="text-xs text-ink-muted">
+                {data.year ? `ปี ${data.year}` : "12 เดือนล่าสุด"} · รวม {data.trend.reduce((s, d) => s + d.count, 0)} เหตุการณ์
+              </span>
+            }
+            className="h-full"
+          >
+            <TrendChart data={data.trend} />
+            <div className="mt-3 text-xs text-ink-muted">จำนวนเหตุการณ์ต่อเดือน ตามวันที่เกิดเหตุ ไม่รวมเรื่องที่ยกเลิก / รวมเรื่องซ้ำ</div>
+          </Card>
+        </Col>
+        <Col xs={24} xl={10}>
+          <Card
+            title="Risk Matrix"
+            extra={
+              <Segmented
+                size="small"
+                value={data.view}
+                onChange={(v) => setParam("view", v === "open" ? null : String(v))}
+                options={views.map((v) => ({ value: v, label: VIEW_META[v].label }))}
+              />
+            }
+            className="h-full"
+          >
+            <div className="-mt-1 mb-3 text-xs text-ink-muted">
+              {VIEW_META[data.view].hint}
+              {data.view !== "register" && data.year ? ` · ปี ${data.year}` : ""}
+              {data.unassessed > 0 && ` · ยังไม่ประเมิน ${data.unassessed} เรื่อง`}
+            </div>
+            <RiskMatrix
+              counts={data.matrix}
+              unit={data.matrixUnit}
+              onCellClick={data.staff ? (l, i) => setCell([l, i]) : undefined}
+            />
+            {data.staff && data.matrix.length > 0 && <div className="mt-2 text-xs text-ink-muted">คลิกช่องที่มีตัวเลขเพื่อดูรายการ</div>}
+          </Card>
+        </Col>
+      </Row>
+
+      <Row gutter={[16, 16]}>
+        <Col xs={24} xl={14}>
           <Card title="เรื่องที่ค้างในแต่ละขั้นตอน" className="h-full">
             <div className="flex flex-col gap-3">
               {pipeline.map((p, idx) => (
@@ -133,23 +181,11 @@ export default function DashboardView({ data }: { data: DashboardData }) {
         </Col>
         <Col xs={24} xl={10}>
           <Card
-            title="Risk Matrix"
-            extra={
-              <Segmented
-                size="small"
-                value={data.view}
-                onChange={(v) => setParam("view", v === "open" ? null : String(v))}
-                options={views.map((v) => ({ value: v, label: VIEW_META[v].label }))}
-              />
-            }
+            title="รายงานตามหมวด"
+            extra={<span className="text-xs text-ink-muted">{data.year ? `ปี ${data.year}` : "ทุกปี"}</span>}
             className="h-full"
           >
-            <div className="-mt-1 mb-3 text-xs text-ink-muted">
-              {VIEW_META[data.view].hint}
-              {data.view !== "register" && data.year ? ` · ปี ${data.year}` : ""}
-              {data.unassessed > 0 && ` · ยังไม่ประเมิน ${data.unassessed} เรื่อง`}
-            </div>
-            <RiskMatrix counts={data.matrix} unit={data.matrixUnit} />
+            <CategoryChart data={data.categoryCounts} />
           </Card>
         </Col>
       </Row>
@@ -226,6 +262,51 @@ export default function DashboardView({ data }: { data: DashboardData }) {
       >
         <ReportTable rows={data.recent} emptyText="ยังไม่มีเรื่อง" />
       </Card>
+
+      {cell && (
+        <Modal
+          open
+          footer={null}
+          onCancel={() => setCell(null)}
+          title={(() => {
+            const score = cell[0] * cell[1];
+            const meta = RISK_LEVEL_META[riskLevelOf(score)];
+            return (
+              <span className="flex flex-wrap items-center gap-2">
+                โอกาสเกิด {cell[0]} × ผลกระทบ {cell[1]} = {score}
+                <span className="rounded px-2 py-0.5 text-xs font-medium" style={{ background: meta.bg, color: meta.fg }}>
+                  {meta.label}
+                </span>
+                <span className="text-sm font-normal text-ink-muted">
+                  · {cellItems.length} {data.matrixUnit} · {VIEW_META[data.view].label}
+                  {data.view !== "register" && data.year ? ` ปี ${data.year}` : ""}
+                </span>
+              </span>
+            );
+          })()}
+        >
+          <ul className="m-0 flex max-h-[60vh] list-none flex-col gap-1 overflow-y-auto p-0">
+            {cellItems.map((it) => (
+              <li key={it.id}>
+                <Link
+                  href={it.href}
+                  className="flex items-start gap-3 rounded-lg px-3 py-2 text-ink! hover:bg-mint"
+                  onClick={() => setCell(null)}
+                >
+                  <span className="shrink-0 font-medium whitespace-nowrap text-primary">{it.code}</span>
+                  {/* แสดงชื่อเต็ม ขึ้นบรรทัดใหม่ได้ ไม่ตัดเป็น ... */}
+                  <span className="min-w-0 flex-1 wrap-break-word whitespace-normal">{it.title}</span>
+                  {it.status && (
+                    <span className="shrink-0">
+                      <StatusBadge tone={STATUS_META[it.status].tone}>{STATUS_META[it.status].label}</StatusBadge>
+                    </span>
+                  )}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </Modal>
+      )}
     </div>
   );
 }

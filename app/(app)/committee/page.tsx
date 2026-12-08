@@ -10,5 +10,13 @@ export default async function CommitteePage() {
   const user = await getCurrentUser();
   if (!hasRole(user, "SECRETARY", "ADMIN", "COMMITTEE")) redirect("/dashboard");
   const [meetings, pending, { watch }] = await Promise.all([listMeetings(), listPendingAgenda(), listCommitteeBoard()]);
-  return <CommitteeView meetings={meetings} pending={pending} watch={watch} canManage={hasRole(user, "SECRETARY", "ADMIN")} />;
+  return (
+    <CommitteeView
+      meetings={meetings}
+      pending={pending}
+      watch={watch}
+      canManage={hasRole(user, "SECRETARY", "ADMIN")}
+      canDelete={hasRole(user, "ADMIN")}
+    />
+  );
 }

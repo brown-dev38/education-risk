@@ -108,12 +108,16 @@ export async function getReportDetail(user: CurrentUser, id: number) {
   });
   if (!report) return null;
 
-  // USER (ผู้รายงาน) เห็นเฉพาะสถานะ รายละเอียดที่ตนเขียน ไฟล์ที่ตนแนบ และข้อความตอนปิดเรื่อง
+  // USER (ผู้รายงาน) เห็นเฉพาะสถานะ รายละเอียดที่ตนเขียน ไฟล์ที่ตนแนบ ข้อความตอนปิดเรื่อง
+  // และเมื่อปิดเรื่องแล้ว: การแก้ไขของหน่วยงาน (การแก้ไข มาตรการ ผล — ไม่รวมสาเหตุ ผลประเมิน มติ)
   if (!seesAllReports(user)) {
     return {
       ...report,
       risk: null,
-      actions: [],
+      actions:
+        report.status === "CLOSED"
+          ? report.actions.map((a) => ({ ...a, rootCause: null, createdById: 0, createdBy: { name: "" } }))
+          : [],
       decisions: [],
       agendaItems: [],
       assessments: [],
@@ -121,12 +125,15 @@ export async function getReportDetail(user: CurrentUser, id: number) {
       committeeWatch: false,
       duplicateOf: report.duplicateOf ? { id: 0, code: report.duplicateOf.code, title: "" } : null,
       attachments: report.attachments.filter((a) => a.uploadedById === user.id),
-      history: report.history.map((h) => ({
-        ...h,
-        note: h.to === "CLOSED" || h.to === "CANCELLED" ? report.closingSummary : null,
-        actorId: 0,
-        actor: { name: "" },
-      })),
+      // เฉพาะการเปลี่ยนขั้นหลัก (รอคัดกรอง → หน่วยงานดำเนินการ → ปิดเรื่อง) ไม่รวมประวัติการแก้ไขข้อมูลภายใน
+      history: report.history
+        .filter((h) => h.from !== h.to)
+        .map((h) => ({
+          ...h,
+          note: h.to === "CLOSED" || h.to === "CANCELLED" ? report.closingSummary : null,
+          actorId: 0,
+          actor: { name: "" },
+        })),
     };
   }
 
@@ -386,8 +393,32 @@ export type MeetingDetail = NonNullable<Awaited<ReturnType<typeof getMeetingDeta
 
 /* ---------------- แดชบอร์ด ---------------- */
 
-export type MatrixView = "open" | "all" | "register";
-export const MATRIX_VIEWS: MatrixView[] = ["open", "all", "register"];
+export type MatrixView = "open" | "closed" | "register";
+/** เรื่อง (หรือรายการทะเบียน) ในช่องของ Risk Matrix บนหน้าภาพรวม */
+export type MatrixCellItem = { id: number; code: string; title: string; status?: ReportStatus; href: string };
+export const MATRIX_VIEWS: MatrixView[] = ["open", "closed", "register"];
+
+const TH_OFFSET = 7 * 3600_000;
+const TH_MONTHS = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
+
+/** 12 เดือนของกราฟแนวโน้ม: ทั้งปีที่เลือก หรือ 12 เดือนล่าสุด (เวลาไทย) */
+function trendMonths(beYear: number | null, now: Date) {
+  let y: number, m: number; // เดือนแรก (ค.ศ., 0-11)
+  if (beYear) {
+    y = beYear - 543;
+    m = 0;
+  } else {
+    const th = new Date(now.getTime() + TH_OFFSET);
+    y = th.getUTCFullYear();
+    m = th.getUTCMonth() - 11;
+  }
+  return Array.from({ length: 12 }, (_, i) => {
+    const d = new Date(Date.UTC(y, m + i, 1));
+    const year = d.getUTCFullYear();
+    const month = d.getUTCMonth();
+    return { key: `${year}-${month}`, label: TH_MONTHS[month], year: year + 543, month };
+  });
+}
 
 /** ช่วงวันที่เกิดเหตุของปี พ.ศ. (เวลาไทย) */
 function yearRange(beYear: number) {
@@ -398,21 +429,35 @@ function yearRange(beYear: number) {
 export async function getDashboard(user: CurrentUser, opts: { view?: MatrixView; year?: number | null } = {}) {
   // ตัวเลขภาพรวมทุกคนเห็นทั้งระบบ; รายชื่อเรื่อง (เร่งด่วน เกินกำหนด ทะเบียน) เฉพาะ ADMIN/SECRETARY/COMMITTEE
   const staff = seesAllReports(user);
-  // มุมมองทะเบียนเฉพาะผู้ที่เห็นทะเบียน
-  const view: MatrixView = opts.view === "register" && !staff ? "open" : (opts.view ?? "open");
+  // มุมมองปิดแล้ว / ทะเบียน เฉพาะ ADMIN / SECRETARY / COMMITTEE
+  const view: MatrixView = opts.view && opts.view !== "open" && !staff ? "open" : (opts.view ?? "open");
   const year = opts.year ?? null;
   // ปีที่เลือกกรองเฉพาะตัวเลขสรุปและ matrix; รายการงาน (เร่งด่วน เกินกำหนด ล่าสุด) ไม่กรอง
   const period: Prisma.RiskReportWhereInput = year ? { occurredAt: yearRange(year) } : {};
   const open: Prisma.RiskReportWhereInput = { status: { notIn: ["CLOSED", "CANCELLED"] } };
-  const matrixWhere: Prisma.RiskReportWhereInput = view === "all" ? period : { AND: [period, open] };
+  // open = เหตุการณ์ที่ยังไม่ปิด (ปิดแล้วหายออก) · closed = เหตุการณ์ที่ปิดแล้ว · ใช้คะแนนล่าสุดของแต่ละเรื่อง
+  const matrixWhere: Prisma.RiskReportWhereInput = { AND: [period, view === "closed" ? { status: "CLOSED" } : open] };
   const now = new Date();
+  // แนวโน้มและรายหมวด นับเหตุการณ์ที่รายงาน ไม่รวมเรื่องที่ยกเลิก / รวมเรื่องซ้ำ (กันนับซ้ำ)
+  const months = trendMonths(year, now);
+  const first = months[0];
+  const trendFrom = new Date(`${first.year - 543}-${String(first.month + 1).padStart(2, "0")}-01T00:00:00+07:00`);
+  const trendTo = new Date(Date.UTC(first.year - 543, first.month + 12, 1) - TH_OFFSET);
+  const counted: Prisma.RiskReportWhereInput = { status: { not: "CANCELLED" } };
   const none = Promise.resolve([] as never[]);
 
-  const [byStatus, assessed, urgent, overdue, recent, register, range, registerMatrix] = await Promise.all([
+  const [byStatus, assessed, urgent, overdue, recent, register, range, registerMatrix, trendRows, byCategory, categories] = await Promise.all([
     prisma.riskReport.groupBy({ by: ["status"], where: period, _count: true }),
     prisma.riskReport.findMany({
       where: matrixWhere,
-      select: { assessments: { orderBy: { createdAt: "desc" }, take: 1, select: { likelihood: true, impact: true } } },
+      select: {
+        id: true,
+        code: true,
+        title: true,
+        status: true,
+        assessments: { orderBy: { createdAt: "desc" }, take: 1, select: { likelihood: true, impact: true } },
+      },
+      orderBy: { occurredAt: "desc" },
     }),
     staff
       ? prisma.riskReport.findMany({
@@ -430,37 +475,65 @@ export async function getDashboard(user: CurrentUser, opts: { view?: MatrixView;
     view === "register"
       ? prisma.riskRegister.findMany({
           where: { status: { not: "RETIRED" } },
-          select: { currentLikelihood: true, currentImpact: true, residualLikelihood: true, residualImpact: true },
+          select: {
+            id: true,
+            code: true,
+            title: true,
+            currentLikelihood: true,
+            currentImpact: true,
+            residualLikelihood: true,
+            residualImpact: true,
+          },
+          orderBy: { code: "asc" },
         })
       : Promise.resolve([]),
+    prisma.riskReport.findMany({
+      where: { AND: [counted, { occurredAt: { gte: trendFrom, lt: trendTo } }] },
+      select: { occurredAt: true },
+    }),
+    prisma.riskReport.groupBy({ by: ["categoryId"], where: { AND: [counted, period] }, _count: true }),
+    prisma.riskCategory.findMany({ select: { id: true, name: true } }),
   ]);
+
+  const perMonth = new Map<string, number>();
+  for (const r of trendRows) {
+    const th = new Date(r.occurredAt.getTime() + TH_OFFSET);
+    const k = `${th.getUTCFullYear()}-${th.getUTCMonth()}`;
+    perMonth.set(k, (perMonth.get(k) ?? 0) + 1);
+  }
+  const trend = months.map((m) => ({ label: m.label, year: m.year, count: perMonth.get(m.key) ?? 0 }));
+  const categoryName = new Map(categories.map((c) => [c.id, c.name]));
+  const categoryCounts = byCategory
+    .map((c) => ({ id: c.categoryId, name: categoryName.get(c.categoryId) ?? "—", count: c._count }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, "th"));
 
   const statusCounts = Object.fromEntries(byStatus.map((s) => [s.status, s._count])) as Partial<Record<ReportStatus, number>>;
 
-  const cell = new Map<string, number>();
+  // จำนวนต่อช่อง + รายการในแต่ละช่อง (คลิกดูได้เฉพาะ ADMIN / SECRETARY / COMMITTEE)
+  const cell = new Map<string, MatrixCellItem[]>();
+  const put = (k: string, item: MatrixCellItem) => cell.set(k, [...(cell.get(k) ?? []), item]);
   let unassessed = 0;
-  for (const r of assessed) {
-    const a = r.assessments[0];
-    if (!a) {
-      unassessed++;
-      continue;
-    }
-    const k = `${a.likelihood}-${a.impact}`;
-    cell.set(k, (cell.get(k) ?? 0) + 1);
-  }
   if (view === "register") {
-    cell.clear();
-    unassessed = 0;
     for (const r of registerMatrix) {
       // ใช้ระดับคงเหลือ ถ้าประเมินแล้ว
       const k =
         r.residualLikelihood != null && r.residualImpact != null
           ? `${r.residualLikelihood}-${r.residualImpact}`
           : `${r.currentLikelihood}-${r.currentImpact}`;
-      cell.set(k, (cell.get(k) ?? 0) + 1);
+      put(k, { id: r.id, code: r.code, title: r.title, href: `/risk-register/${r.id}` });
+    }
+  } else {
+    for (const r of assessed) {
+      const a = r.assessments[0];
+      if (!a) {
+        unassessed++;
+        continue;
+      }
+      put(`${a.likelihood}-${a.impact}`, { id: r.id, code: r.code, title: r.title, status: r.status, href: `/reports/${r.id}` });
     }
   }
-  const matrix = [...cell].map(([k, n]) => [...k.split("-").map(Number), n] as [number, number, number]);
+  const matrix = [...cell].map(([k, items]) => [...k.split("-").map(Number), items.length] as [number, number, number]);
+  const matrixItems: Record<string, MatrixCellItem[]> = staff ? Object.fromEntries(cell) : {};
 
   // ปี พ.ศ. ที่มีข้อมูล (ใหม่ → เก่า) ตามเวลาไทย
   const beYear = (d: Date) => new Date(d.getTime() + 7 * 3600_000).getUTCFullYear() + 543;
@@ -482,6 +555,9 @@ export async function getDashboard(user: CurrentUser, opts: { view?: MatrixView;
     year,
     years,
     matrixUnit: view === "register" ? "รายการ" : "เรื่อง",
+    matrixItems,
+    trend,
+    categoryCounts,
     statusCounts,
     matrix,
     unassessed,
