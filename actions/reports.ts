@@ -2,6 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { fail, int, str, date, type ActionResult } from "@/lib/action-result";
+import { parseAssigneeIds, setAssignees } from "@/lib/assignees";
+import { logRegister } from "@/lib/register-history";
 import { getCurrentUser, requireRole } from "@/lib/auth";
 import { buddhistYear, nextCode } from "@/lib/codes";
 import { notify, notifyDepartment, usersWithRole } from "@/lib/notify";
@@ -130,6 +132,8 @@ export type InitialAssessmentInput = {
 export type ScreenInput = InitialAssessmentInput & {
   reportId: number;
   departmentId: number;
+  /** ผู้รับผิดชอบรายบุคคลในหน่วยงาน (ไม่บังคับ) */
+  assigneeIds?: number[];
   dueDate: string;
   screeningNote?: string;
 };
@@ -241,6 +245,7 @@ export async function screenReport(input: ScreenInput): Promise<ActionResult<{ c
     await transition(input.reportId, "assign", user, async (tx, report) => {
       const a = await recordInitialAssessment(tx, report, user, input, settings);
       committeeWatch = a.committeeWatch;
+      const assigned = await setAssignees(tx, report.id, departmentId, parseAssigneeIds(input.assigneeIds), user.id);
 
       // แจ้งผู้รายงานและสมาชิกในหน่วยงานที่ได้รับมอบหมาย
       await notify(tx, [report.reporterId], `เรื่อง ${report.code} ส่งให้${dept.name}ดำเนินการแล้ว`, report.id, user.id);
@@ -249,13 +254,14 @@ export async function screenReport(input: ScreenInput): Promise<ActionResult<{ c
         tx,
         departmentId,
         `${urgentPrefix}มอบหมาย ${report.code} ให้${dept.name}: ${report.title}`,
-        `${urgentPrefix}มอบหมาย ${report.code} (${report.title}) ให้${dept.name}ดำเนินการ กรุณาแจ้งผลกลับเลขานุการ`,
+        `${urgentPrefix}มอบหมาย ${report.code} (${report.title}) ให้${dept.name}ดำเนินการ กรุณาบันทึกผลในเมนูงานของหน่วยงาน`,
         report.id,
         user.id,
       );
+      await notify(tx, assigned.added, `${urgentPrefix}คุณได้รับมอบหมายให้รับผิดชอบ ${report.code}: ${report.title}`, report.id, user.id);
 
       return {
-        note: `มอบหมาย ${dept.name} · ประเมินเบื้องต้น ${input.likelihood}×${input.impact}=${a.score}`,
+        note: `มอบหมาย ${dept.name}${assigned.names.length ? ` (ผู้รับผิดชอบ: ${assigned.names.join(", ")})` : ""} · ประเมินเบื้องต้น ${input.likelihood}×${input.impact}=${a.score}`,
         data: {
           riskId: a.riskId,
           departmentId,
@@ -349,6 +355,14 @@ export async function addReportToRegister(input: AddToRegisterInput): Promise<Ac
       if (report.status === "CANCELLED") throw new WorkflowError("เรื่องนี้ถูกยกเลิกแล้ว");
       if (report.riskId != null) throw new WorkflowError("เรื่องนี้ผูกกับทะเบียนแล้ว กรุณาโหลดหน้าใหม่");
 
+      // ก่อนมาตรการ = ค่าจากฟอร์ม (ตั้งต้นจากการประเมินเบื้องต้นตอนคัดกรอง)
+      // คงเหลือ = ผลประเมินหลังแก้ไขรอบล่าสุดของเรื่องนี้ (ถ้ามี) — ไม่ต้องกรอกซ้ำ
+      const residual = await tx.riskAssessment.findFirst({
+        where: { reportId: report.id, stage: "RESIDUAL" },
+        orderBy: [{ round: "desc" }, { createdAt: "desc" }],
+        select: { likelihood: true, impact: true, score: true },
+      });
+
       const prefix = `RR-${buddhistYear()}-`;
       const last = await tx.riskRegister.findFirst({ where: { code: { startsWith: prefix } }, orderBy: { code: "desc" }, select: { code: true } });
       const risk = await tx.riskRegister.create({
@@ -362,8 +376,24 @@ export async function addReportToRegister(input: AddToRegisterInput): Promise<Ac
           currentImpact: input.impact,
           currentScore: score,
           currentLevel: levelOf(score),
+          ...(residual
+            ? {
+                residualLikelihood: residual.likelihood,
+                residualImpact: residual.impact,
+                residualScore: residual.score,
+                residualLevel: levelOf(residual.score),
+              }
+            : {}),
         },
         select: { id: true, code: true },
+      });
+      await logRegister(tx, {
+        riskId: risk.id,
+        event: "CREATE",
+        actorId: user.id,
+        reportId: report.id,
+        level: residual ? { likelihood: residual.likelihood, impact: residual.impact } : null,
+        note: `สร้างจากเรื่อง · ก่อนมาตรการ ${input.likelihood}×${input.impact}=${score}${residual ? " · คงเหลือจากผลประเมินหลังแก้ไขของเรื่อง" : ""}`,
       });
       // ผูกแบบมีเงื่อนไข กันกดซ้ำพร้อมกัน
       const linked = await tx.riskReport.updateMany({ where: { id: report.id, riskId: null }, data: { riskId: risk.id } });
@@ -374,7 +404,7 @@ export async function addReportToRegister(input: AddToRegisterInput): Promise<Ac
           from: report.status,
           to: report.status,
           actorId: user.id,
-          note: `เพิ่มเข้าทะเบียนความเสี่ยง ${risk.code} ${title} (${input.likelihood}×${input.impact}=${score})`,
+          note: `เพิ่มเข้าทะเบียนความเสี่ยง ${risk.code} ${title} (ก่อนมาตรการ ${input.likelihood}×${input.impact}=${score}${residual ? ` · คงเหลือ ${residual.likelihood}×${residual.impact}=${residual.score}` : ""})`,
         },
       });
       return risk;
@@ -414,7 +444,7 @@ export async function setUrgent(reportId: number, urgent: boolean): Promise<Acti
             tx,
             report.departmentId,
             `🚨 เหตุเร่งด่วน ${report.code}: ${report.title}`,
-            `🚨 เหตุเร่งด่วน ${report.code} (${report.title}) กรุณาดำเนินการทันทีและแจ้งผลกลับเลขานุการ`,
+            `🚨 เหตุเร่งด่วน ${report.code} (${report.title}) กรุณาดำเนินการทันทีและบันทึกผลในเมนูงานของหน่วยงาน`,
             report.id,
             user.id,
           );
@@ -448,7 +478,13 @@ export async function acknowledgeUrgent(reportId: number): Promise<ActionResult>
 /* เปลี่ยนหน่วยงานรับผิดชอบ (SECRETARY) — กรณีมอบหมายผิดหน่วยงาน */
 /* ------------------------------------------------------------------ */
 
-export async function reassignDepartment(input: { reportId: number; departmentId: number; dueDate?: string; reason: string }): Promise<ActionResult> {
+export async function reassignDepartment(input: {
+  reportId: number;
+  departmentId: number;
+  assigneeIds?: number[];
+  dueDate?: string;
+  reason: string;
+}): Promise<ActionResult> {
   const user = await requireRole("SECRETARY", "ADMIN");
   const departmentId = int(input.departmentId);
   const reason = input.reason?.trim().slice(0, 1000);
@@ -469,10 +505,14 @@ export async function reassignDepartment(input: { reportId: number; departmentId
         data: { departmentId, ...(dueDate ? { dueDate } : {}) },
       });
       if (changed.count !== 1) throw new WorkflowError("เปลี่ยนหน่วยงานได้เฉพาะเรื่องที่หน่วยงานกำลังดำเนินการ");
+      // ผู้รับผิดชอบเดิมอยู่หน่วยงานเก่า: แทนที่ด้วยรายชื่อใหม่ (ว่างได้)
+      const assigned = await setAssignees(tx, report.id, departmentId, parseAssigneeIds(input.assigneeIds), user.id);
+      const who = assigned.names.length ? ` (ผู้รับผิดชอบ: ${assigned.names.join(", ")})` : "";
       await tx.statusHistory.create({
-        data: { reportId: report.id, from: report.status, to: "IN_PROGRESS", actorId: user.id, note: `เปลี่ยนหน่วยงานเป็น ${dept.name}: ${reason}` },
+        data: { reportId: report.id, from: report.status, to: "IN_PROGRESS", actorId: user.id, note: `เปลี่ยนหน่วยงานเป็น ${dept.name}${who}: ${reason}` },
       });
       const urgentPrefix = report.isUrgent ? "🚨 เหตุเร่งด่วน " : "";
+      await notify(tx, assigned.added, `${urgentPrefix}คุณได้รับมอบหมายให้รับผิดชอบ ${report.code}: ${report.title}`, report.id, user.id);
       await notifyDepartment(
         tx,
         departmentId,

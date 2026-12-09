@@ -2,7 +2,7 @@
 
 // ขั้นหน่วยงานแก้ไข (ผลการแก้ไข + มาตรการแก้ไขและป้องกัน) และขั้นประเมิน (Risk Matrix หลังแก้ไข + ตัดสินใจ) แยกเป็นคนละฟอร์ม
 
-import { Alert, Button, Checkbox, Col, Form, Input, Radio, Row, Upload } from "antd";
+import { Alert, Button, Col, Form, Input, Radio, Row, Upload } from "antd";
 import type { FormInstance, UploadFile } from "antd";
 import { CheckCircle2, Gavel, Paperclip, XCircle } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -12,6 +12,7 @@ import { assessResult, recordAction } from "@/actions/handling";
 import RiskBadge from "@/components/risk-badge";
 import RiskScalePicker from "@/components/risk-scale-picker";
 import { MeasuresField, measuresJson } from "@/components/reports/measures-field";
+import { UnresolvedReason, UnresolvedReasonField } from "@/components/reports/unresolved-reason";
 import type { Measure } from "@/lib/measures";
 import { committeeTriggers, suggestLikelihood, TRIGGER_LABEL, type RiskSettings } from "@/lib/risk";
 
@@ -31,6 +32,7 @@ type ActionValues = {
   rootCause?: string;
   actionTaken: string;
   outcome: "RESOLVED" | "UNRESOLVED";
+  unresolvedReason?: string;
   measures?: Measure[];
 };
 
@@ -56,6 +58,7 @@ export function RecordActionForm({
     fd.set("rootCause", v.rootCause ?? "");
     fd.set("actionTaken", v.actionTaken);
     fd.set("outcome", v.outcome);
+    fd.set("unresolvedReason", v.outcome === "UNRESOLVED" ? (v.unresolvedReason ?? "") : "");
     fd.set("measures", measuresJson(v.measures));
     for (const f of files) if (f.originFileObj) fd.append("files", f.originFileObj);
 
@@ -96,6 +99,7 @@ export function RecordActionForm({
           </Radio>
         </Radio.Group>
       </Form.Item>
+      <UnresolvedReasonField />
       <Form.Item label="หลักฐานการแก้ไข" extra={`ไม่เกิน ${MAX_MB} MB ต่อไฟล์ สูงสุด ${maxFiles} ไฟล์`}>
         <Upload.Dragger
           multiple
@@ -136,23 +140,25 @@ type AssessValues = {
   reason?: string;
   closingSummary?: string;
   messageToReporter?: string;
-  updateRegister: boolean;
 };
 
 export function AssessForm({
   reportId,
   outcome,
+  unresolvedReason,
   initialScore,
   recurrenceNow,
-  hasRegister,
+  registerCode,
   settings,
 }: {
   reportId: number;
   /** ผลการแก้ไขที่หน่วยงานบันทึกไว้ */
   outcome: "RESOLVED" | "UNRESOLVED";
+  unresolvedReason?: string | null;
   initialScore: number | null;
   recurrenceNow: number;
-  hasRegister: boolean;
+  /** รหัสรายการทะเบียนที่ผูก (null = ยังไม่ผูก) */
+  registerCode: string | null;
   settings: RiskSettings;
 }) {
   const [form] = Form.useForm<AssessValues>();
@@ -182,7 +188,6 @@ export function AssessForm({
         reason: v.reason,
         closingSummary: v.closingSummary,
         messageToReporter: v.messageToReporter,
-        updateRegister: hasRegister && !!v.updateRegister,
       });
       if (!res.ok) return void toast.error(res.error);
       toast.success(res.closed ? "ประเมินและปิดเรื่องแล้ว แจ้งผู้รายงานแล้ว" : "ประเมินแล้ว ส่งเข้าวาระคณะกรรมการ");
@@ -199,7 +204,6 @@ export function AssessForm({
       requiredMark="optional"
       disabled={saving}
       onFinish={onFinish}
-      initialValues={{ updateRegister: false }}
     >
       <H n={1}>ประเมิน Risk Matrix หลังแก้ไข</H>
       <div className="mb-4 rounded-lg bg-mint p-3 text-sm text-ink">
@@ -209,6 +213,7 @@ export function AssessForm({
         </b>{" "}
         · เกิดซ้ำ {settings.recurrenceWindowDays} วันล่าสุด <b>{recurrenceNow}</b> ครั้ง (โอกาสเกิดที่ระบบเสนอ{" "}
         <b>{suggestLikelihood(recurrenceNow, settings.recurrenceWindowDays)}</b>)
+        {outcome === "UNRESOLVED" && <UnresolvedReason reason={unresolvedReason} className="mt-2 bg-white" />}
       </div>
       <Row gutter={16}>
         <Col xs={24} md={12}>
@@ -227,10 +232,10 @@ export function AssessForm({
           คะแนน {likelihood} × {impact} = <RiskBadge score={score} />
         </div>
       )}
-      {hasRegister && (
-        <Form.Item name="updateRegister" valuePropName="checked">
-          <Checkbox>ปรับระดับปัจจุบันของรายการทะเบียนตามผลประเมินนี้</Checkbox>
-        </Form.Item>
+      {registerCode && (
+        <p className="mt-0 mb-4 text-xs text-ink-muted">
+          {`ระดับคงเหลือของทะเบียน ${registerCode} จะปรับเป็นค่านี้อัตโนมัติ และบันทึกในประวัติของรายการทะเบียน`}
+        </p>
       )}
 
       <H n={2}>ยังรุนแรง เกิดบ่อย หรือยุติปัญหาไม่ได้?</H>

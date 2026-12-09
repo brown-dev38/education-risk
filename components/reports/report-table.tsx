@@ -8,6 +8,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import RiskBadge from "@/components/risk-badge";
 import StatusBadge from "@/components/status-badge";
 import DeleteReportButton from "./delete-report-button";
+import WindowBadge from "./window-badge";
 import { STATUS_KEYS, STATUS_META } from "@/lib/constants";
 import { fmtDate, isOverdue } from "@/lib/format";
 import type { ReportListRow } from "@/lib/queries";
@@ -21,16 +22,20 @@ export default function ReportTable({
   showFilters = false,
   emptyText = "ไม่มีเรื่อง",
   rowActions,
+  windowDays,
 }: {
   rows: ReportListRow[];
   showFilters?: boolean;
   emptyText?: string;
   rowActions?: RowActions;
+  /** ส่งมาเมื่อต้องการแสดงป้าย "เลย N วัน" และตัวกรองช่วงนับเกิดซ้ำ (เฉพาะหน้าของเจ้าหน้าที่) */
+  windowDays?: number;
 }) {
+  const columns = columnsFor(windowDays);
   const cols = rowActions && (rowActions.canExport || rowActions.canDelete) ? [...columns, actionsColumn(rowActions)] : columns;
   return (
     <div className="flex flex-col gap-3">
-      {showFilters && <Filters />}
+      {showFilters && <Filters windowDays={windowDays} />}
       <Table<ReportListRow>
         rowKey="id"
         columns={cols}
@@ -89,7 +94,7 @@ function actionsColumn(a: RowActions): TableColumnsType<ReportListRow>[number] {
   };
 }
 
-function Filters() {
+function Filters({ windowDays }: { windowDays?: number }) {
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
@@ -118,6 +123,19 @@ function Filters() {
         options={STATUS_KEYS.map((s) => ({ value: s, label: STATUS_META[s].label }))}
         className="w-48"
       />
+      {windowDays != null && (
+        <Select
+          allowClear
+          placeholder="ทุกช่วงนับเกิดซ้ำ"
+          value={params.get("window") ?? undefined}
+          onChange={(v) => set("window", v ?? null)}
+          options={[
+            { value: "in", label: `ภายใน ${windowDays} วัน (นับเกิดซ้ำ)` },
+            { value: "out", label: `เลย ${windowDays} วันแล้ว` },
+          ]}
+          className="w-56"
+        />
+      )}
       <label className="flex cursor-pointer items-center gap-2 text-sm text-ink">
         <Switch size="small" checked={params.get("urgent") === "1"} onChange={(c) => set("urgent", c ? "1" : null)} />
         เฉพาะเหตุเร่งด่วนที่ยังไม่ปิด
@@ -126,7 +144,7 @@ function Filters() {
   );
 }
 
-const columns: TableColumnsType<ReportListRow> = [
+const columnsFor = (windowDays?: number): TableColumnsType<ReportListRow> => [
   {
     title: "เลขที่",
     dataIndex: "code",
@@ -151,7 +169,10 @@ const columns: TableColumnsType<ReportListRow> = [
         <Link href={`/reports/${r.id}`} className="text-ink! hover:text-primary!">
           {title}
         </Link>
-        <div className="truncate text-xs text-ink-muted">{r.category}</div>
+        <div className="truncate text-xs text-ink-muted">
+          {r.category}
+          {r.assignees.length > 0 && ` · ผู้รับผิดชอบ: ${r.assignees.join(", ")}`}
+        </div>
       </div>
     ),
   },
@@ -169,6 +190,10 @@ const columns: TableColumnsType<ReportListRow> = [
     render: (s: ReportStatus, r) => (
       <span className="flex flex-wrap items-center gap-1">
         <StatusBadge tone={STATUS_META[s].tone}>{STATUS_META[s].label}</StatusBadge>
+        {windowDays != null && r.windowExpired && <WindowBadge windowDays={windowDays} />}
+        {s === "CANCELLED" && r.duplicateOfCode && (
+          <span className="text-xs text-ink-muted whitespace-nowrap">{`รวมกับ ${r.duplicateOfCode}`}</span>
+        )}
         {r.committeeWatch && s !== "CLOSED" && s !== "COMMITTEE_REVIEW" && (
           <Tooltip title="ประเมินเบื้องต้นเข้าเกณฑ์คณะกรรมการ">
             <span className="inline-flex text-[#8a5a12]">

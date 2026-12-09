@@ -93,6 +93,7 @@ export function reportSections(r: ReportDetail, scales: RiskScales): ExportSecti
         ["การแก้ไข", a.actionTaken],
         ...parseMeasures(a.measures).map((m, k) => [`มาตรการ${MEASURE_LABEL[m.type]} ${k + 1}`, m.detail] as [string, string]),
         ["ผลการแก้ไข", outcomeText(a.outcome)],
+        ...(a.unresolvedReason ? [["เหตุผลที่ยุติปัญหาไม่ได้", a.unresolvedReason] as [string, string]] : []),
         ["บันทึกโดย", a.createdBy.name],
         ["วันที่บันทึก", fmtDateTime(a.createdAt)],
         ...(res

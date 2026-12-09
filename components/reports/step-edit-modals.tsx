@@ -15,11 +15,12 @@ import RiskScalePicker from "@/components/risk-scale-picker";
 import CategoryFields, { type CategoryOption } from "@/components/reports/category-fields";
 import LookupFields from "@/components/reports/lookup-fields";
 import { MeasuresField, measuresJson } from "@/components/reports/measures-field";
+import { UnresolvedReasonField } from "@/components/reports/unresolved-reason";
 import { parseMeasures, type Measure } from "@/lib/measures";
 import { appendDetails, type LookupOptions, type ReportDetailValues, type TextField } from "@/lib/lookups";
 import type { RegisterRow } from "@/lib/queries";
+import AssigneeSelect, { type DepartmentOption } from "@/components/reports/assignee-select";
 
-type Option = { id: number; name: string };
 type FileItem = { id: number; fileName: string };
 type Result = { ok: boolean; error?: string };
 
@@ -244,6 +245,7 @@ type ScreenV = {
   likelihood: number;
   impact: number;
   departmentId: number | null;
+  assigneeIds?: number[];
   dueDate: Dayjs | null;
   screeningNote?: string;
 };
@@ -261,11 +263,12 @@ export function EditScreening({
     likelihood?: number;
     impact?: number;
     departmentId: number | null;
+    assigneeIds: number[];
     dueDate: Date | string | null;
     screeningNote: string | null;
   };
   register: RegisterRow[];
-  departments: Option[];
+  departments: DepartmentOption[];
   /** เรื่องส่งต่อภายนอก: แก้เฉพาะทะเบียน + ประเมินเบื้องต้น (ไม่มีหน่วยงานภายใน/กำหนดเสร็จ) */
   assessmentOnly?: boolean;
 }) {
@@ -279,6 +282,7 @@ export function EditScreening({
         likelihood: initial.likelihood,
         impact: initial.impact,
         departmentId: initial.departmentId,
+        assigneeIds: initial.assigneeIds,
         dueDate: initial.dueDate ? dayjs(initial.dueDate) : null,
         screeningNote: initial.screeningNote ?? "",
       }}
@@ -291,11 +295,13 @@ export function EditScreening({
           ...(assessmentOnly
             ? {
                 departmentId: initial.departmentId,
+                assigneeIds: initial.assigneeIds,
                 dueDate: initial.dueDate ? new Date(initial.dueDate).toISOString() : null,
                 screeningNote: initial.screeningNote ?? undefined,
               }
             : {
                 departmentId: v.departmentId ?? null,
+                assigneeIds: v.assigneeIds ?? [],
                 dueDate: v.dueDate ? v.dueDate.endOf("day").toISOString() : null,
                 screeningNote: v.screeningNote,
               }),
@@ -315,7 +321,7 @@ function ScreeningFields({
 }: {
   form: ReturnType<typeof Form.useForm<ScreenV>>[0];
   register: RegisterRow[];
-  departments: Option[];
+  departments: DepartmentOption[];
   assessmentOnly: boolean;
 }) {
   const l = Form.useWatch("likelihood", form);
@@ -364,6 +370,7 @@ function ScreeningFields({
               </Form.Item>
             </Col>
           </Row>
+          <AssigneeSelect departments={departments} />
           <Form.Item name="screeningNote" label="หมายเหตุคัดกรอง">
             <Input.TextArea rows={2} maxLength={5000} />
           </Form.Item>
@@ -445,6 +452,7 @@ type ActionV = {
   rootCause?: string;
   actionTaken: string;
   outcome: "RESOLVED" | "UNRESOLVED";
+  unresolvedReason?: string;
   measures?: Measure[];
   removeIds?: number[];
 };
@@ -456,7 +464,7 @@ export function EditAction({
   accept,
 }: {
   reportId: number;
-  initial: { rootCause: string | null; actionTaken: string; outcome: "RESOLVED" | "UNRESOLVED"; measures: unknown };
+  initial: { rootCause: string | null; actionTaken: string; outcome: "RESOLVED" | "UNRESOLVED"; unresolvedReason: string | null; measures: unknown };
   attachments: FileItem[];
   accept: string;
 }) {
@@ -465,13 +473,19 @@ export function EditAction({
     <EditModal<ActionV>
       title="แก้ไขผลการแก้ไขของหน่วยงาน"
       width={720}
-      initialValues={{ ...initial, rootCause: initial.rootCause ?? "", measures: parseMeasures(initial.measures) }}
+      initialValues={{
+        ...initial,
+        rootCause: initial.rootCause ?? "",
+        unresolvedReason: initial.unresolvedReason ?? "",
+        measures: parseMeasures(initial.measures),
+      }}
       onSubmit={(v) => {
         const fd = new FormData();
         fd.set("reportId", String(reportId));
         fd.set("rootCause", v.rootCause ?? "");
         fd.set("actionTaken", v.actionTaken);
         fd.set("outcome", v.outcome);
+        fd.set("unresolvedReason", v.outcome === "UNRESOLVED" ? (v.unresolvedReason ?? "") : "");
         fd.set("measures", measuresJson(v.measures));
         appendFiles(fd, files, v.removeIds);
         return editAction(fd);
@@ -493,6 +507,7 @@ export function EditAction({
           ]}
         />
       </Form.Item>
+      <UnresolvedReasonField />
       <FilesField existing={attachments} files={files} setFiles={setFiles} accept={accept} />
     </EditModal>
   );

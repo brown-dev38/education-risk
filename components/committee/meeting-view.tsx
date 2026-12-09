@@ -202,6 +202,12 @@ export default function MeetingView({
                               {r.actions[0].outcome === "RESOLVED" ? "ยุติปัญหาได้" : "ยุติปัญหาไม่ได้"}
                             </div>
                             <p className="m-0 whitespace-pre-wrap">{r.actions[0].actionTaken}</p>
+                            {r.actions[0].unresolvedReason && (
+                              <p className="m-0 mt-2 whitespace-pre-wrap">
+                                <span className="text-xs text-error-text">เหตุผลที่ยุติปัญหาไม่ได้: </span>
+                                {r.actions[0].unresolvedReason}
+                              </p>
+                            )}
                           </div>
                         )}
                       </div>

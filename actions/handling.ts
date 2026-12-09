@@ -1,18 +1,21 @@
 "use server";
 
-// ขั้นหน่วยงานแก้ไข และขั้นประเมิน (แยกกัน) — เลขานุการ / ADMIN บันทึกแทนหน่วยงาน
+// ขั้นหน่วยงานแก้ไข และขั้นประเมิน (แยกกัน)
 // 1. recordAction: ผลการแก้ไข + มาตรการแก้ไขและป้องกัน (สถานะยังเป็น IN_PROGRESS)
+//    บันทึกได้โดยสมาชิกหน่วยงานที่ได้รับมอบหมาย หรือเลขานุการ / ADMIN บันทึกแทน
 // 2. assessResult: ประเมิน Risk Matrix หลังแก้ไข + ตัดสินใจปิดเรื่อง / เข้าคณะกรรมการ
 
 import { revalidatePath } from "next/cache";
 import type { Prisma } from "@/lib/generated/prisma/client";
 import { fail, int, str, type ActionResult } from "@/lib/action-result";
-import { requireRole } from "@/lib/auth";
+import { getCurrentUser, hasRole, requireRole } from "@/lib/auth";
+import { isDepartmentMember } from "@/lib/access";
 import { parseMeasures } from "@/lib/measures";
 import { notify, usersWithRole } from "@/lib/notify";
 import { prisma } from "@/lib/prisma";
 import { recurrenceFor } from "@/lib/recurrence";
 import { calcScore, committeeTriggers, isScale, levelOf, TRIGGER_LABEL } from "@/lib/risk";
+import { applyAssessmentToRegister } from "@/lib/register-history";
 import { getRiskSettings } from "@/lib/settings";
 import { removeFiles, saveFiles, validateFiles } from "@/lib/storage";
 import { errorMessage, transition, WorkflowError } from "@/lib/workflow-server";
@@ -30,32 +33,45 @@ async function pendingAction(tx: Tx, reportId: number) {
 /* ---------------- 1. หน่วยงานแก้ไข ---------------- */
 
 export async function recordAction(formData: FormData): Promise<ActionResult> {
-  const user = await requireRole("SECRETARY", "ADMIN");
+  const user = await getCurrentUser();
+  const screener = hasRole(user, "SECRETARY", "ADMIN");
 
   const reportId = int(formData.get("reportId"));
   const rootCause = str(formData.get("rootCause"), 5000) || null;
   const actionTaken = str(formData.get("actionTaken"), 5000);
   const outcome = formData.get("outcome");
+  const unresolvedReasonRaw = str(formData.get("unresolvedReason"), 5000);
   const measures = parseMeasures(formData.get("measures"));
   const files = formData.getAll("files").filter((f): f is File => f instanceof File && f.size > 0);
 
   if (reportId == null) return fail("ไม่พบเรื่อง");
+  // ตรวจสิทธิ์ก่อนบันทึกไฟล์ (ตรวจซ้ำใน transaction กันหน่วยงานถูกเปลี่ยนระหว่างนั้น)
+  if (!screener) {
+    const r = await prisma.riskReport.findUnique({ where: { id: reportId }, select: { departmentId: true, status: true } });
+    if (!r || !isDepartmentMember(user, r)) return fail("ไม่มีสิทธิ์บันทึกผลของเรื่องนี้");
+  }
   if (!actionTaken) return fail("กรุณาระบุการแก้ไขที่หน่วยงานดำเนินการ");
   if (outcome !== "RESOLVED" && outcome !== "UNRESOLVED") return fail("กรุณาระบุผลการแก้ไข");
+  if (outcome === "UNRESOLVED" && !unresolvedReasonRaw) return fail("กรุณาระบุเหตุผลที่ยุติปัญหาไม่ได้");
+  const unresolvedReason = outcome === "UNRESOLVED" ? unresolvedReasonRaw : null;
   const fileError = validateFiles(files);
   if (fileError) return fail(fileError);
 
   const stored = await saveFiles(files);
   try {
     await prisma.$transaction(async (tx) => {
-      const report = await tx.riskReport.findUnique({ where: { id: reportId }, select: { id: true, status: true } });
+      const report = await tx.riskReport.findUnique({
+        where: { id: reportId },
+        select: { id: true, code: true, status: true, departmentId: true, department: { select: { name: true } } },
+      });
       if (!report) throw new WorkflowError("ไม่พบเรื่องนี้");
+      if (!screener && !isDepartmentMember(user, report)) throw new WorkflowError("ไม่มีสิทธิ์บันทึกผลของเรื่องนี้");
       if (report.status !== "IN_PROGRESS") throw new WorkflowError("สถานะของเรื่องเปลี่ยนไปแล้ว กรุณาโหลดหน้าใหม่");
       if (await pendingAction(tx, reportId)) throw new WorkflowError("บันทึกผลการแก้ไขแล้ว รอประเมิน กรุณาโหลดหน้าใหม่");
 
       const round = (await tx.actionReport.count({ where: { reportId } })) + 1;
       await tx.actionReport.create({
-        data: { reportId, round, rootCause, actionTaken, outcome, measures: measures.length ? measures : undefined, createdById: user.id },
+        data: { reportId, round, rootCause, actionTaken, outcome, unresolvedReason, measures: measures.length ? measures : undefined, createdById: user.id },
       });
       if (stored.length) {
         await tx.attachment.createMany({
@@ -71,6 +87,11 @@ export async function recordAction(formData: FormData): Promise<ActionResult> {
           note: `บันทึกผลการแก้ไข: ${outcome === "RESOLVED" ? "ยุติได้" : "ยุติไม่ได้"}${measures.length ? ` · มาตรการ ${measures.length} ข้อ` : ""} → รอประเมิน`,
         },
       });
+      // หน่วยงานบันทึกเอง: แจ้งเลขานุการ/ADMIN ให้ประเมินต่อ
+      if (!screener) {
+        const staff = [...(await usersWithRole(tx, "SECRETARY")), ...(await usersWithRole(tx, "ADMIN"))];
+        await notify(tx, staff, `${report.department?.name ?? "หน่วยงาน"}บันทึกผลแก้ไข ${report.code} แล้ว รอประเมิน`, report.id, user.id);
+      }
     });
   } catch (e) {
     await removeFiles(stored.map((s) => s.storageKey));
@@ -90,7 +111,6 @@ export type AssessInput = {
   reason?: string;
   closingSummary?: string;
   messageToReporter?: string;
-  updateRegister: boolean;
 };
 
 export async function assessResult(input: AssessInput): Promise<ActionResult<{ closed: boolean }>> {
@@ -150,12 +170,17 @@ export async function assessResult(input: AssessInput): Promise<ActionResult<{ c
         },
       });
 
-      if (input.updateRegister && report.riskId != null) {
-        await tx.riskRegister.update({
-          where: { id: report.riskId },
-          data: { currentLikelihood: likelihood, currentImpact: impact, currentScore: score, currentLevel: levelOf(score) },
-        });
-      }
+      // ระดับคงเหลือของทะเบียน = ผลประเมินล่าสุด (ปรับอัตโนมัติ + บันทึกประวัติทะเบียน)
+      await applyAssessmentToRegister(tx, {
+        riskId: report.riskId,
+        reportId: report.id,
+        reportCode: report.code,
+        round: action.round,
+        likelihood,
+        impact,
+        actorId: user.id,
+        note: `ประเมินหลังแก้ไข ${report.code} รอบที่ ${action.round}`,
+      });
 
       const assessed = `ประเมินหลังแก้ไข ${likelihood}×${impact}=${score} · เกิดซ้ำ ${recurrenceCount} ครั้ง`;
       const overridden = toCommittee !== suggested ? ` · เปลี่ยนจากที่ระบบเสนอ: ${reason}` : "";

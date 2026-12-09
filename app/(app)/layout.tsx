@@ -40,6 +40,7 @@ async function ShellWithUser({ children }: { children: React.ReactNode }) {
           email: user.email,
           roles: user.roles,
           departmentName: user.departmentName,
+          hasDepartment: user.departmentId != null,
         }}
         unread={unread}
         notifications={latest.map((n) => ({

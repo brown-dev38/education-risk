@@ -11,10 +11,12 @@ import { STATUS_META } from "@/lib/constants";
 import { fmtDate, fmtDateTime, fmtSize, isOverdue } from "@/lib/format";
 import { emptyLookups, type LookupOptions } from "@/lib/lookups";
 import type { RegisterRow, ReportDetail } from "@/lib/queries";
+import type { SimilarReport } from "@/lib/similar";
 import { TRIGGER_LABEL, type CommitteeTrigger, type RiskSettings } from "@/lib/risk";
 import { availableTransitions, type ReportStatus, type Role } from "@/lib/workflow";
 import { CloseReferralForm } from "./closing-forms";
-import CancelReportForm from "./cancel-report-form";
+import CancelReportForm, { type DuplicatePreset } from "./cancel-report-form";
+import SimilarReports from "./similar-reports";
 import AddToRegisterButton from "./add-to-register-button";
 import FlowSteps, { CANCELLED_STEPS, currentStep, MAIN_STEPS, REFERRAL_STEPS, STEP } from "./flow-steps";
 import { EditAction, EditClosing, EditDecision, EditReferral, EditReportInfo, EditResidual, EditScreening } from "./step-edit-modals";
@@ -24,10 +26,16 @@ import ReassignButton from "./reassign-button";
 import ScreeningForm from "./screening-form";
 import DeleteReportButton from "./delete-report-button";
 import UrgentControls from "./urgent-controls";
+import { UnresolvedReason } from "./unresolved-reason";
+import WindowBadge from "./window-badge";
 
 type Option = { id: number; name: string };
 export type DetailExtras = {
   recurrenceNow: number;
+  /** เกิดเหตุเกินช่วงนับเกิดซ้ำแล้ว (คำนวณเฉพาะเจ้าหน้าที่ ไม่เช่นนั้น false) */
+  windowExpired: boolean;
+  /** เรื่องเทียบเคียงตอนคัดกรอง (ว่างถ้าไม่ใช่ขั้นคัดกรอง) */
+  similar: SimilarReport[];
   accept: string;
   maxFiles: number;
   lookups?: LookupOptions;
@@ -55,7 +63,7 @@ export default function ReportDetailView({
   report: ReportDetail;
   extras: DetailExtras;
   /** staff = ADMIN/SECRETARY/COMMITTEE เห็นข้อมูลภายใน; USER เห็นเฉพาะเรื่องของตนแบบย่อ */
-  viewer: { id: number; roles: Role[]; staff: boolean };
+  viewer: { id: number; roles: Role[]; staff: boolean; department: boolean };
   register: RegisterRow[];
   categories: Option[];
   departments: Option[];
@@ -74,7 +82,7 @@ export default function ReportDetailView({
     <div className="mx-auto flex max-w-350 flex-col gap-5">
       <div>
         <Link
-          href={viewer.staff ? "/reports" : "/my-reports"}
+          href={viewer.staff ? "/reports" : viewer.department ? "/department" : "/my-reports"}
           className="mb-2 inline-flex items-center gap-1 text-sm text-ink-muted! hover:text-primary!"
         >
           <ArrowLeft size={14} /> กลับ
@@ -84,6 +92,7 @@ export default function ReportDetailView({
             <div className="flex flex-wrap items-center gap-2 text-sm text-ink-muted">
               <span className="font-semibold text-ink">{report.code}</span>
               <StatusBadge tone={STATUS_META[report.status].tone}>{STATUS_META[report.status].label}</StatusBadge>
+              {extras.windowExpired && <WindowBadge windowDays={settings.recurrenceWindowDays} />}
               {report.isUrgent && <StatusBadge tone="error">🚨 เหตุเร่งด่วน</StatusBadge>}
               {report.committeeWatch && !terminal && report.status !== "COMMITTEE_REVIEW" && (
                 <StatusBadge tone="warning">
@@ -106,6 +115,7 @@ export default function ReportDetailView({
                   categoryId: report.categoryId,
                   reportedSeverity: report.reportedSeverity,
                   initial: initial ? { likelihood: initial.likelihood, impact: initial.impact } : null,
+                  residual: latest?.stage === "RESIDUAL" ? { likelihood: latest.likelihood, impact: latest.impact, score: latest.score } : null,
                 }}
                 categories={categories}
                 departments={departments}
@@ -148,9 +158,14 @@ export default function ReportDetailView({
 
       <Row gutter={[20, 20]}>
         <Col xs={24} xl={viewer.staff ? 15 : 24} className="flex flex-col gap-5">
+          {!viewer.staff && viewer.department && (
+            <Card title="งานของหน่วยงาน">
+              <DepartmentTask report={report} viewerId={viewer.id} extras={extras} />
+            </Card>
+          )}
           {!viewer.staff && (
             <>
-              <Card title="สถานะ">
+              {!viewer.department && <Card title="สถานะ">
                 <NextStep
                   report={report}
                   actions={actions}
@@ -161,8 +176,8 @@ export default function ReportDetailView({
                   settings={settings}
                   extras={extras}
                 />
-              </Card>
-              {report.status === "CLOSED" && report.actions.length > 0 && (
+              </Card>}
+              {!viewer.department && report.status === "CLOSED" && report.actions.length > 0 && (
                 <Card title="การแก้ไขของหน่วยงาน">
                   <ActionSummary report={report} />
                 </Card>
@@ -229,6 +244,9 @@ export default function ReportDetailView({
                       </span>
                     ),
                   },
+                  ...(report.departmentId != null
+                    ? [{ key: "assignees", label: "ผู้รับผิดชอบ", children: <Assignees report={report} /> }]
+                    : []),
                   {
                     key: "due",
                     label: "กำหนดเสร็จ",
@@ -341,9 +359,121 @@ function ActionSummary({ report }: { report: ReportDetail }) {
         <div className="text-xs text-ink-muted">การแก้ไขที่หน่วยงานดำเนินการ</div>
         <div className="whitespace-pre-wrap text-ink">{a.actionTaken}</div>
       </div>
+      <UnresolvedReason reason={a.unresolvedReason} />
       <MeasureList measures={a.measures} />
     </div>
   );
+}
+
+/** รายชื่อผู้รับผิดชอบรายบุคคล (ไฮไลต์ถ้าเป็นผู้ดู) */
+function Assignees({ report, viewerId }: { report: ReportDetail; viewerId?: number }) {
+  if (report.assignees.length === 0) return <span className="text-ink-muted">ไม่ระบุ (ทั้งหน่วยงาน)</span>;
+  return (
+    <span className="flex flex-wrap gap-1">
+      {report.assignees.map((a) => (
+        <Tag key={a.user.id} color={a.user.id === viewerId ? "green" : undefined} className="m-0!">
+          {a.user.id === viewerId ? `${a.user.name} (คุณ)` : a.user.name}
+        </Tag>
+      ))}
+    </span>
+  );
+}
+
+/** มุมมองของสมาชิกหน่วยงาน: คำสั่งงาน + บันทึกผลแก้ไข (ขั้นประเมิน/ปิดเรื่องเป็นของเลขานุการ) */
+function DepartmentTask({ report, viewerId, extras }: { report: ReportDetail; viewerId: number; extras: DetailExtras }) {
+  const overdue = report.status === "IN_PROGRESS" && isOverdue(report.dueDate);
+  const pending = awaitingAssessment(report);
+  const canRecord = report.status === "IN_PROGRESS" && !pending;
+  return (
+    <div className="flex flex-col gap-4">
+      <Descriptions
+        column={{ xs: 1, md: 2 }}
+        size="small"
+        items={[
+          { key: "dept", label: "หน่วยงาน", children: report.department?.name ?? "—" },
+          {
+            key: "due",
+            label: "กำหนดเสร็จ",
+            children: report.dueDate ? (
+              <span className={overdue ? "font-medium text-error-text" : ""}>
+                {fmtDate(report.dueDate)}
+                {overdue && " (เกินกำหนด)"}
+              </span>
+            ) : (
+              "—"
+            ),
+          },
+          { key: "assignees", label: "ผู้รับผิดชอบ", children: <Assignees report={report} viewerId={viewerId} />, span: 2 },
+          ...(report.screeningNote
+            ? [{ key: "note", label: "หมายเหตุจากเลขานุการ", children: <span className="whitespace-pre-wrap">{report.screeningNote}</span>, span: 2 }]
+            : []),
+        ]}
+      />
+      {canRecord ? (
+        <div className="border-t border-line pt-4">
+          {report.actions.length > 0 && (
+            <Alert type="warning" showIcon className="mb-4!" title={`เรื่องถูกส่งกลับให้แก้ไขเพิ่มเติม กรุณาบันทึกผลการแก้ไขรอบที่ ${report.actions.length + 1}`} />
+          )}
+          <RecordActionForm reportId={report.id} departmentName={report.department?.name ?? null} accept={extras.accept} maxFiles={extras.maxFiles} />
+        </div>
+      ) : (
+        <div className="flex items-center gap-2 rounded-lg bg-mint px-3 py-2 text-sm text-ink">
+          <FileText size={16} className="text-primary" />
+          {pending
+            ? "บันทึกผลการแก้ไขแล้ว รอเลขานุการประเมิน"
+            : report.status === "CLOSED"
+              ? "ปิดเรื่องแล้ว"
+              : report.status === "COMMITTEE_REVIEW"
+                ? "อยู่ระหว่างพิจารณาของคณะกรรมการ"
+                : STATUS_META[report.status].label}
+        </div>
+      )}
+      {report.actions.length > 0 && (
+        <div className="flex flex-col gap-3 border-t border-line pt-4">
+          {report.actions
+            .slice()
+            .reverse()
+            .map((a) => (
+              <div key={a.id} className="flex flex-col gap-2 text-sm">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-medium text-ink">ผลการแก้ไขรอบที่ {a.round}</span>
+                  <StatusBadge tone={a.outcome === "RESOLVED" ? "success" : "error"}>
+                    {a.outcome === "RESOLVED" ? "ยุติปัญหาได้" : "ยุติปัญหาไม่ได้"}
+                  </StatusBadge>
+                  <span className="text-xs text-ink-muted">
+                    {a.createdBy.name} · {fmtDateTime(a.createdAt)}
+                  </span>
+                </div>
+                {a.rootCause && (
+                  <div>
+                    <div className="text-xs text-ink-muted">สาเหตุ</div>
+                    <div className="whitespace-pre-wrap text-ink">{a.rootCause}</div>
+                  </div>
+                )}
+                <div>
+                  <div className="text-xs text-ink-muted">การแก้ไขที่ดำเนินการ</div>
+                  <div className="whitespace-pre-wrap text-ink">{a.actionTaken}</div>
+                </div>
+                <UnresolvedReason reason={a.unresolvedReason} />
+                <MeasureList measures={a.measures} />
+              </div>
+            ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** ชื่อการกระทำของแต่ละรายการประวัติ (ผู้ทำ = actor) แทนชื่อสถานะปลายทาง ที่ทำให้ดูเหมือนผู้รายงานเป็นคนคัดกรอง */
+function historyTitle(h: { from: ReportStatus | null; to: ReportStatus }) {
+  if (h.from == null) return "ส่งรายงานเหตุการณ์";
+  if (h.to === "CLOSED") return "ปิดเรื่อง";
+  if (h.to === "CANCELLED") return "ยกเลิก / รวมเรื่องซ้ำ";
+  if (h.from === "SUBMITTED" && h.to === "IN_PROGRESS") return "คัดกรองและมอบหมายหน่วยงาน";
+  if (h.from === "SUBMITTED" && h.to === "EXTERNAL_REFERRAL") return "คัดกรองและส่งต่อภายนอก";
+  if (h.to === "COMMITTEE_REVIEW") return "ส่งเข้าคณะกรรมการ";
+  if (h.from === "COMMITTEE_REVIEW" && h.to === "IN_PROGRESS") return "คณะกรรมการส่งกลับให้หน่วยงานแก้ไข";
+  return STATUS_META[h.to].label;
 }
 
 function HistoryCard({ report }: { report: ReportDetail }) {
@@ -354,7 +484,15 @@ function HistoryCard({ report }: { report: ReportDetail }) {
           color: h.to === "CLOSED" ? "green" : h.to === "CANCELLED" || h.from === h.to ? "gray" : "#32745b",
           content: (
             <div className="text-sm">
-              <div className="text-ink">{h.from === h.to ? h.note : STATUS_META[h.to].label}</div>
+              {h.from === h.to ? (
+                <div className="text-ink">{h.note}</div>
+              ) : (
+                <div className="flex flex-wrap items-center gap-1.5 text-ink">
+                  {historyTitle(h)}
+                  <span className="text-ink-muted">→</span>
+                  <StatusBadge tone={STATUS_META[h.to].tone}>{STATUS_META[h.to].label}</StatusBadge>
+                </div>
+              )}
               {h.from !== h.to && h.note && <div className="text-ink-muted">{h.note}</div>}
               <div className="text-xs text-ink-muted">
                 {h.actor.name ? `${h.actor.name} · ` : ""}
@@ -391,32 +529,13 @@ function NextStep({
 
   if (report.status === "SUBMITTED" && screener) {
     return (
-      <Tabs
-        items={[
-          {
-            key: "screen",
-            label: "คัดกรองและมอบหมาย",
-            children: (
-              <ScreeningForm
-                report={{
-                  id: report.id,
-                  riskId: report.riskId,
-                  categoryId: report.categoryId,
-                  reportedSeverity: report.reportedSeverity,
-                }}
-                register={register}
-                categories={categories}
-                departments={departments}
-                settings={settings}
-              />
-            ),
-          },
-          {
-            key: "cancel",
-            label: "ยกเลิก / รวมซ้ำ",
-            children: <CancelReportForm reportId={report.id} />,
-          },
-        ]}
+      <ScreeningStep
+        report={report}
+        register={register}
+        categories={categories}
+        departments={departments}
+        settings={settings}
+        similar={extras.similar}
       />
     );
   }
@@ -426,9 +545,10 @@ function NextStep({
       <AssessForm
         reportId={report.id}
         outcome={pending.outcome}
+        unresolvedReason={pending.unresolvedReason}
         initialScore={report.assessments.find((a) => a.stage === "INITIAL")?.score ?? null}
         recurrenceNow={extras.recurrenceNow}
-        hasRegister={report.riskId != null}
+        registerCode={report.risk?.code ?? null}
         settings={settings}
       />
     ) : (
@@ -470,8 +590,75 @@ function NextStep({
         <div className="rounded-lg bg-mint p-3">{report.closingSummary}</div>
       )}
       {report.status === "CANCELLED" && report.duplicateOf && (
-        <div className="text-ink-muted">เรื่องหลัก: {report.duplicateOf.code}</div>
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-line p-3">
+          <span>
+            เรื่องนี้ถูกรวมไปดำเนินการในเรื่องหลัก <b>{report.duplicateOf.code}</b>
+          </span>
+          <StatusBadge tone={STATUS_META[report.duplicateOf.status].tone}>
+            {`เรื่องหลัก: ${STATUS_META[report.duplicateOf.status].label}`}
+          </StatusBadge>
+        </div>
       )}
+    </div>
+  );
+}
+
+/** ขั้นคัดกรอง: รายการเทียบเคียง + แท็บ คัดกรอง / ยกเลิก-รวมซ้ำ (กดรวมซ้ำจากรายการเทียบเคียงได้) */
+function ScreeningStep({
+  report,
+  register,
+  categories,
+  departments,
+  settings,
+  similar,
+}: {
+  report: ReportDetail;
+  register: RegisterRow[];
+  categories: Option[];
+  departments: Option[];
+  settings: RiskSettings;
+  similar: SimilarReport[];
+}) {
+  const [tab, setTab] = useState("screen");
+  const [preset, setPreset] = useState<DuplicatePreset | null>(null);
+  return (
+    <div className="flex flex-col gap-4">
+      <SimilarReports
+        rows={similar}
+        onMerge={(r) => {
+          setPreset({ id: r.id, code: r.code, title: r.title, status: r.status, at: Date.now() });
+          setTab("cancel");
+        }}
+      />
+      <Tabs
+        activeKey={tab}
+        onChange={setTab}
+        items={[
+          {
+            key: "screen",
+            label: "คัดกรองและมอบหมาย",
+            children: (
+              <ScreeningForm
+                report={{
+                  id: report.id,
+                  riskId: report.riskId,
+                  categoryId: report.categoryId,
+                  reportedSeverity: report.reportedSeverity,
+                }}
+                register={register}
+                categories={categories}
+                departments={departments}
+                settings={settings}
+              />
+            ),
+          },
+          {
+            key: "cancel",
+            label: "ยกเลิก / รวมซ้ำ",
+            children: <CancelReportForm reportId={report.id} preset={preset} />,
+          },
+        ]}
+      />
     </div>
   );
 }
@@ -756,6 +943,7 @@ function StepView(props: {
               likelihood: initial?.likelihood,
               impact: initial?.impact,
               departmentId: report.departmentId,
+              assigneeIds: report.assignees.map((a) => a.user.id),
               dueDate: report.dueDate,
               screeningNote: report.screeningNote,
             }}
@@ -801,6 +989,11 @@ function StepView(props: {
               children: report.department?.name ?? "—",
             },
             {
+              key: "assignees",
+              label: "ผู้รับผิดชอบ",
+              children: <Assignees report={report} />,
+            },
+            {
               key: "due",
               label: "กำหนดเสร็จ",
               children: report.dueDate ? fmtDate(report.dueDate) : "—",
@@ -824,6 +1017,7 @@ function StepView(props: {
               likelihood: initial?.likelihood,
               impact: initial?.impact,
               departmentId: report.departmentId,
+              assigneeIds: report.assignees.map((a) => a.user.id),
               dueDate: report.dueDate,
               screeningNote: report.screeningNote,
             }}
@@ -852,6 +1046,7 @@ function StepView(props: {
             <div className="text-xs text-ink-muted">การแก้ไขที่หน่วยงานดำเนินการ</div>
             <div className="whitespace-pre-wrap">{lastAction.actionTaken}</div>
           </div>
+          <UnresolvedReason reason={lastAction.unresolvedReason} className="mt-2" />
           <MeasureList measures={lastAction.measures} />
           <div className="mt-2 text-xs text-ink-muted">
             บันทึกโดย {lastAction.createdBy.name} · {fmtDateTime(lastAction.createdAt)}
@@ -869,6 +1064,7 @@ function StepView(props: {
               rootCause: lastAction.rootCause,
               actionTaken: lastAction.actionTaken,
               outcome: lastAction.outcome,
+              unresolvedReason: lastAction.unresolvedReason,
               measures: lastAction.measures,
             }}
           />

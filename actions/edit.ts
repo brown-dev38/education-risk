@@ -5,6 +5,8 @@
 
 import { revalidatePath } from "next/cache";
 import { date, fail, int, str, type ActionResult } from "@/lib/action-result";
+import { parseAssigneeIds, setAssignees } from "@/lib/assignees";
+import { notify } from "@/lib/notify";
 import { requireRole, type CurrentUser } from "@/lib/auth";
 import { Prisma } from "@/lib/generated/prisma/client";
 import { parseMeasures } from "@/lib/measures";
@@ -12,6 +14,7 @@ import { prisma } from "@/lib/prisma";
 import { calcScore, committeeTriggers, isScale, levelOf } from "@/lib/risk";
 import { LOOKUP_META, TEXT_FIELD, TEXT_KINDS } from "@/lib/lookups";
 import { readReportDetails, readTopic } from "@/lib/lookups-server";
+import { applyAssessmentToRegister } from "@/lib/register-history";
 import { getRiskSettings } from "@/lib/settings";
 import { MAX_FILES, removeFiles, saveFiles, validateFiles, type StoredFile } from "@/lib/storage";
 import { errorMessage, WorkflowError } from "@/lib/workflow-server";
@@ -165,6 +168,8 @@ export type ScreeningEdit = {
   likelihood: number;
   impact: number;
   departmentId: number | null;
+  /** ผู้รับผิดชอบรายบุคคล (แทนที่รายการเดิม) — ต้องอยู่ในหน่วยงานที่เลือก */
+  assigneeIds?: number[];
   dueDate: string | null;
   screeningNote?: string;
 };
@@ -233,6 +238,13 @@ export async function editScreening(input: ScreeningEdit): Promise<ActionResult>
         update,
       );
       if (scoreChanged) fields.push(`ประเมินเบื้องต้น ${input.likelihood}×${input.impact}=${score}`);
+
+      // ผู้รับผิดชอบรายบุคคล (ไม่มีหน่วยงาน = ล้างรายชื่อ)
+      const assigned = await setAssignees(tx, before.id, input.departmentId, parseAssigneeIds(input.assigneeIds), user.id);
+      if (assigned.added.length || assigned.removed.length) {
+        fields.push(`ผู้รับผิดชอบ: ${assigned.names.length ? assigned.names.join(", ") : "ไม่ระบุ"}`);
+      }
+      await notify(tx, assigned.added, `คุณได้รับมอบหมายให้รับผิดชอบ ${before.code}: ${before.title}`, before.id, user.id);
       await logEdit(tx, before.id, user, "คัดกรอง", fields);
     });
   } catch (e) {
@@ -284,11 +296,14 @@ export async function editAction(fd: FormData): Promise<ActionResult> {
   const rootCause = str(fd.get("rootCause"), 5000) || null;
   const actionTaken = str(fd.get("actionTaken"), 5000);
   const rawOutcome = fd.get("outcome");
+  const reasonRaw = str(fd.get("unresolvedReason"), 5000);
   const measures = parseMeasures(fd.get("measures"));
   if (reportId == null) return fail("ไม่พบเรื่อง");
   if (!actionTaken) return fail("กรุณาระบุการแก้ไข");
   if (rawOutcome !== "RESOLVED" && rawOutcome !== "UNRESOLVED") return fail("กรุณาระบุผลการแก้ไข");
   const outcome: "RESOLVED" | "UNRESOLVED" = rawOutcome;
+  if (outcome === "UNRESOLVED" && !reasonRaw) return fail("กรุณาระบุเหตุผลที่ยุติปัญหาไม่ได้");
+  const unresolvedReason = outcome === "UNRESOLVED" ? reasonRaw : null;
   const { files, removeIds } = filesFrom(fd);
   const settings = await getRiskSettings();
 
@@ -297,12 +312,12 @@ export async function editAction(fd: FormData): Promise<ActionResult> {
       const action = await tx.actionReport.findFirst({ where: { reportId }, orderBy: { round: "desc" } });
       if (!action) throw new WorkflowError("ยังไม่มีผลการแก้ไขให้แก้");
 
-      const actionUpdate = { rootCause, actionTaken, outcome };
+      const actionUpdate = { rootCause, actionTaken, outcome, unresolvedReason };
       await tx.actionReport.update({
         where: { id: action.id },
         data: { ...actionUpdate, measures: measures.length ? measures : Prisma.DbNull },
       });
-      const fields = changed({ rootCause: "สาเหตุ", actionTaken: "การแก้ไข", outcome: "ผลการแก้ไข" }, action, actionUpdate);
+      const fields = changed({ rootCause: "สาเหตุ", actionTaken: "การแก้ไข", outcome: "ผลการแก้ไข", unresolvedReason: "เหตุผลที่ยุติปัญหาไม่ได้" }, action, actionUpdate);
       if (JSON.stringify(parseMeasures(action.measures)) !== JSON.stringify(measures)) fields.push("มาตรการแก้ไขและป้องกัน");
 
       // ผลการแก้ไขเปลี่ยน → คำนวณเกณฑ์ของการประเมินรอบนี้ใหม่เพื่ออ้างอิง (คงคำตัดสินเดิม เพราะสถานะเรื่องไม่เปลี่ยน)
@@ -347,6 +362,19 @@ export async function editResidual(input: { reportId: number; likelihood: number
         data: { likelihood, impact, score, level: levelOf(score), triggers, systemSuggested: triggers.length > 0 },
       });
       await logEdit(tx, input.reportId, user, "ประเมิน", [`ประเมินหลังแก้ไข ${likelihood}×${impact}=${score}`]);
+      // ทะเบียน: ปรับตามเฉพาะเมื่อยังไม่มีเหตุการณ์ทะเบียนที่ใหม่กว่าการประเมินนี้
+      const report = await tx.riskReport.findUniqueOrThrow({ where: { id: input.reportId }, select: { id: true, code: true, riskId: true } });
+      await applyAssessmentToRegister(tx, {
+        riskId: report.riskId,
+        reportId: report.id,
+        reportCode: report.code,
+        round: residual.round,
+        likelihood,
+        impact,
+        actorId: user.id,
+        note: `แก้ไขผลประเมินหลังแก้ไข ${report.code} รอบที่ ${residual.round}`,
+        onlyIfLatestSince: residual.createdAt,
+      });
     });
   } catch (e) {
     return fail(errorMessage(e));

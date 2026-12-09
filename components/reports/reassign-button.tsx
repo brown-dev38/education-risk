@@ -7,9 +7,10 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import toast from "react-hot-toast";
 import { reassignDepartment } from "@/actions/reports";
+import AssigneeSelect, { type DepartmentOption } from "./assignee-select";
 import { deptOptions } from "./screening-form";
 
-type Values = { departmentId: number; dueDate?: Dayjs; reason: string };
+type Values = { departmentId: number; assigneeIds?: number[]; dueDate?: Dayjs; reason: string };
 
 /** ผู้คัดกรองเปลี่ยนหน่วยงานรับผิดชอบ (ระหว่างหน่วยงานดำเนินการ) */
 export default function ReassignButton({
@@ -19,7 +20,7 @@ export default function ReassignButton({
 }: {
   reportId: number;
   currentDepartmentId: number | null;
-  departments: { id: number; name: string }[];
+  departments: DepartmentOption[];
 }) {
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -30,7 +31,7 @@ export default function ReassignButton({
     const v = await form.validateFields();
     setSaving(true);
     try {
-      const res = await reassignDepartment({ reportId, departmentId: v.departmentId, reason: v.reason, dueDate: v.dueDate?.endOf("day").toISOString() });
+      const res = await reassignDepartment({ reportId, departmentId: v.departmentId, assigneeIds: v.assigneeIds ?? [], reason: v.reason, dueDate: v.dueDate?.endOf("day").toISOString() });
       if (!res.ok) return void toast.error(res.error);
       toast.success("เปลี่ยนหน่วยงานแล้ว แจ้งหน่วยงานใหม่แล้ว");
       setOpen(false);
@@ -46,7 +47,7 @@ export default function ReassignButton({
         เปลี่ยนหน่วยงาน
       </Button>
       <Modal open={open} title="เปลี่ยนหน่วยงานรับผิดชอบ" onCancel={() => setOpen(false)} onOk={onOk} okText="เปลี่ยน" cancelText="ยกเลิก" confirmLoading={saving} destroyOnHidden>
-        <p className="mt-0 text-sm text-ink-muted">ผลประเมินเบื้องต้นและทะเบียนคงเดิม</p>
+        <p className="mt-0 text-sm text-ink-muted">ผลประเมินเบื้องต้นและทะเบียนคงเดิม · ผู้รับผิดชอบเดิมจะถูกแทนที่ด้วยรายชื่อใหม่</p>
         <Form<Values> form={form} layout="vertical" requiredMark="optional" preserve={false}>
           <Form.Item name="departmentId" label="หน่วยงานใหม่" rules={[{ required: true, message: "กรุณาเลือกหน่วยงาน" }]}>
             <Select
@@ -54,6 +55,7 @@ export default function ReassignButton({
               options={deptOptions(departments.filter((d) => d.id !== currentDepartmentId))}
             />
           </Form.Item>
+          <AssigneeSelect departments={departments} />
           <Form.Item name="dueDate" label="กำหนดเสร็จใหม่" extra="เว้นว่าง = ใช้วันเดิม">
             <DatePicker format="D MMM BBBB" className="w-full" />
           </Form.Item>

@@ -7,6 +7,7 @@ import Link from "next/link";
 import { useState } from "react";
 import RiskMatrix from "@/components/dashboard/risk-matrix";
 import RiskBadge from "@/components/risk-badge";
+import WindowBadge from "@/components/reports/window-badge";
 import StatusBadge from "@/components/status-badge";
 import { STATUS_META } from "@/lib/constants";
 import { fmtDate, isOverdue } from "@/lib/format";
@@ -14,6 +15,8 @@ import { emptyLookups, type LookupOptions } from "@/lib/lookups";
 import type { RegisterRow } from "@/lib/queries";
 import type { RiskSettings } from "@/lib/risk";
 import type { ReportStatus } from "@/lib/workflow";
+import RegisterHistory, { type RegisterHistoryItem } from "./register-history";
+import ReviewModal from "./review-modal";
 import RiskFormModal, { REGISTER_STATUS } from "./risk-form-modal";
 
 type Option = { id: number; name: string };
@@ -24,6 +27,8 @@ type LinkedReport = {
   status: ReportStatus;
   occurredAt: string;
   isUrgent: boolean;
+  /** เกิดเหตุเกินช่วงนับเกิดซ้ำแล้ว จึงไม่ถูกนับใน "เกิดใน N วัน" */
+  windowExpired: boolean;
   department: string | null;
   scores: { stage: "INITIAL" | "RESIDUAL"; round: number; score: number }[];
   visible: boolean;
@@ -32,6 +37,7 @@ type LinkedReport = {
 export default function RegisterDetailView({
   row,
   reports,
+  history,
   settings,
   canEdit,
   categories,
@@ -40,6 +46,7 @@ export default function RegisterDetailView({
 }: {
   row: RegisterRow;
   reports: LinkedReport[];
+  history: RegisterHistoryItem[];
   settings: RiskSettings;
   canEdit: boolean;
   categories: Option[];
@@ -47,6 +54,7 @@ export default function RegisterDetailView({
   lookups?: LookupOptions;
 }) {
   const [open, setOpen] = useState(false);
+  const [reviewing, setReviewing] = useState(false);
   const frequent = row.recentCount >= settings.recurrenceThreshold;
 
   const columns: TableColumnsType<LinkedReport> = [
@@ -93,7 +101,12 @@ export default function RegisterDetailView({
       title: "สถานะ",
       dataIndex: "status",
       width: 180,
-      render: (s: ReportStatus) => <StatusBadge tone={STATUS_META[s].tone}>{STATUS_META[s].label}</StatusBadge>,
+      render: (s: ReportStatus, r) => (
+        <span className="flex flex-wrap items-center gap-1">
+          <StatusBadge tone={STATUS_META[s].tone}>{STATUS_META[s].label}</StatusBadge>
+          {r.windowExpired && <WindowBadge windowDays={settings.recurrenceWindowDays} />}
+        </span>
+      ),
     },
   ];
 
@@ -116,7 +129,14 @@ export default function RegisterDetailView({
             </div>
             <h2 className="m-0 mt-1 text-xl font-semibold text-green-dark">{row.title}</h2>
           </div>
-          {canEdit && <Button onClick={() => setOpen(true)}>แก้ไข / ทบทวน</Button>}
+          {canEdit && (
+            <span className="flex flex-wrap gap-2">
+              <Button type="primary" onClick={() => setReviewing(true)}>
+                ทบทวน / ออกมาตรการ
+              </Button>
+              <Button onClick={() => setOpen(true)}>แก้ไขข้อมูล</Button>
+            </span>
+          )}
         </div>
       </div>
 
@@ -219,6 +239,9 @@ export default function RegisterDetailView({
         />
       </Card>
 
+      <RegisterHistory items={history} />
+
+      {canEdit && <ReviewModal open={reviewing} row={row} onClose={() => setReviewing(false)} />}
       {canEdit && (
         <RiskFormModal
           open={open}

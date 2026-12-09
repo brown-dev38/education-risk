@@ -10,10 +10,12 @@ import { STATUS_META } from "@/lib/constants";
 import type { ReportStatus } from "@/lib/workflow";
 
 type Candidate = { id: number; code: string; title: string; status: ReportStatus };
+/** เรื่องหลักที่เลือกมาจากรายการเทียบเคียง · at ใช้ให้กดเรื่องเดิมซ้ำแล้วตั้งค่าใหม่ได้ */
+export type DuplicatePreset = Candidate & { at: number };
 type Values = { mode: "cancel" | "duplicate"; duplicateOfId?: number; reason: string };
 
 /** เลขานุการ / ADMIN ยกเลิกหรือรวมเรื่องซ้ำตั้งแต่ขั้นคัดกรอง (คงประวัติ audit trail) */
-export default function CancelReportForm({ reportId }: { reportId: number }) {
+export default function CancelReportForm({ reportId, preset = null }: { reportId: number; preset?: DuplicatePreset | null }) {
   const [form] = Form.useForm<Values>();
   const router = useRouter();
   const mode = Form.useWatch("mode", form);
@@ -30,6 +32,15 @@ export default function CancelReportForm({ reportId }: { reportId: number }) {
       setSearching(false);
     }
   };
+
+  // เลือกมาจากรายการเทียบเคียง: ตั้งเป็นรวมซ้ำกับเรื่องนั้นทันที
+  useEffect(() => {
+    if (!preset) return;
+    form.setFieldsValue({ mode: "duplicate", duplicateOfId: preset.id });
+  }, [preset, form]);
+
+  // ให้ตัวเลือกมีเรื่องที่ preset ไว้เสมอ แม้ไม่อยู่ในผลค้นหา 20 รายการล่าสุด
+  const choices = preset && !options.some((o) => o.id === preset.id) ? [preset, ...options] : options;
 
   useEffect(() => {
     if (mode !== "duplicate") return;
@@ -98,7 +109,7 @@ export default function CancelReportForm({ reportId }: { reportId: number }) {
             }}
             loading={searching}
             placeholder="พิมพ์เลขที่เรื่องหรือหัวข้อเพื่อค้นหา"
-            options={options.map((o) => ({
+            options={choices.map((o) => ({
               value: o.id,
               label: `${o.code} · ${o.title} (${STATUS_META[o.status].label})`,
             }))}

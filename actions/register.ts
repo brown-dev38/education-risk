@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { fail, int, type ActionResult } from "@/lib/action-result";
 import { requireRole } from "@/lib/auth";
+import { logRegister } from "@/lib/register-history";
 import { buddhistYear, nextCode } from "@/lib/codes";
 import { prisma } from "@/lib/prisma";
 import { calcScore, isScale, levelOf } from "@/lib/risk";
@@ -79,7 +80,7 @@ function toData(input: RiskInput) {
 }
 
 export async function createRisk(input: RiskInput): Promise<ActionResult<{ id: number }>> {
-  await requireRole("SECRETARY", "ADMIN");
+  const user = await requireRole("SECRETARY", "ADMIN");
   const err = validate(input);
   if (err) return fail(err);
 
@@ -91,7 +92,18 @@ export async function createRisk(input: RiskInput): Promise<ActionResult<{ id: n
       select: { code: true },
     });
     try {
-      const row = await prisma.riskRegister.create({ data: { code: nextCode("RR", last?.code, 3), ...toData(input) } });
+      const data = toData(input);
+      const row = await prisma.$transaction(async (tx) => {
+        const created = await tx.riskRegister.create({ data: { code: nextCode("RR", last?.code, 3), ...data } });
+        await logRegister(tx, {
+          riskId: created.id,
+          event: "CREATE",
+          actorId: user.id,
+          level: data.residualLikelihood != null && data.residualImpact != null ? { likelihood: data.residualLikelihood, impact: data.residualImpact } : null,
+          note: `สร้างรายการ · ก่อนมาตรการ ${data.currentLikelihood}×${data.currentImpact}=${data.currentScore}`,
+        });
+        return created;
+      });
       revalidatePath("/risk-register");
       return { ok: true, id: row.id };
     } catch (e) {
@@ -105,12 +117,104 @@ export async function createRisk(input: RiskInput): Promise<ActionResult<{ id: n
 }
 
 export async function updateRisk(id: number, input: RiskInput): Promise<ActionResult> {
-  await requireRole("SECRETARY", "ADMIN");
+  const user = await requireRole("SECRETARY", "ADMIN");
   const err = validate(input);
   if (err) return fail(err);
-  await prisma.riskRegister.update({
-    where: { id },
-    data: { ...toData(input), status: input.status ?? "ACTIVE", reviewedAt: new Date() },
+  const data = toData(input);
+  const exists = await prisma.riskRegister.count({ where: { id } });
+  if (!exists) return fail("ไม่พบรายการทะเบียน");
+  await prisma.$transaction(async (tx) => {
+    const before = await tx.riskRegister.findUniqueOrThrow({ where: { id } });
+    await tx.riskRegister.update({ where: { id }, data: { ...data, status: input.status ?? "ACTIVE", reviewedAt: new Date() } });
+    // บันทึกประวัติเมื่อระดับเปลี่ยน (คงเหลือ / ก่อนมาตรการ) หรือมาตรการเพิ่มเติมเปลี่ยน
+    const residualChanged = before.residualLikelihood !== data.residualLikelihood || before.residualImpact !== data.residualImpact;
+    const currentChanged = before.currentLikelihood !== data.currentLikelihood || before.currentImpact !== data.currentImpact;
+    const measuresChanged = (before.extraMeasures ?? null) !== data.extraMeasures;
+    if (residualChanged || currentChanged || measuresChanged) {
+      const notes = [
+        currentChanged && `ก่อนมาตรการ ${before.currentLikelihood}×${before.currentImpact} → ${data.currentLikelihood}×${data.currentImpact}`,
+        residualChanged && data.residualScore == null && "ล้างระดับคงเหลือ",
+        measuresChanged && "แก้ไขมาตรการเพิ่มเติม",
+      ].filter(Boolean);
+      await logRegister(tx, {
+        riskId: id,
+        event: "EDIT",
+        actorId: user.id,
+        fromScore: residualChanged ? before.residualScore : null,
+        level:
+          residualChanged && data.residualLikelihood != null && data.residualImpact != null
+            ? { likelihood: data.residualLikelihood, impact: data.residualImpact }
+            : null,
+        note: `แก้ไขรายการทะเบียน${notes.length ? ` · ${notes.join(" · ")}` : ""}`,
+      });
+    }
+  });
+  revalidatePath("/risk-register", "layout");
+  return { ok: true };
+}
+
+/* ---------------- ทบทวน / ออกมาตรการ ---------------- */
+
+export type ReviewInput = {
+  riskId: number;
+  /** มาตรการที่ออกครั้งนี้ */
+  measures: string;
+  /** ระดับคงเหลือหลังทบทวน (ไม่ส่ง = คงเดิม) */
+  likelihood?: number | null;
+  impact?: number | null;
+  status: "ACTIVE" | "MONITORING" | "RETIRED";
+  reviewDueAt?: string | null;
+  note?: string;
+};
+
+/** ทบทวนรายการทะเบียนและออกมาตรการ: ปรับระดับคงเหลือ (เหตุการณ์ล่าสุด) + ต่อท้ายมาตรการเพิ่มเติม + บันทึกประวัติ */
+export async function reviewRisk(input: ReviewInput): Promise<ActionResult> {
+  const user = await requireRole("SECRETARY", "ADMIN");
+  const measures = input.measures?.trim().slice(0, 5000);
+  if (!measures) return fail("กรุณาระบุมาตรการที่ออกครั้งนี้");
+  const l = input.likelihood ?? null;
+  const i = input.impact ?? null;
+  if ((l == null) !== (i == null)) return fail("กรุณาระบุโอกาสเกิดและผลกระทบคงเหลือให้ครบทั้งคู่");
+  if (l != null && (!isScale(l) || !isScale(i))) return fail("ระดับคงเหลือต้องอยู่ระหว่าง 1–5");
+  if (!["ACTIVE", "MONITORING", "RETIRED"].includes(input.status)) return fail("สถานะไม่ถูกต้อง");
+  const reviewDueAt = parseDate(input.reviewDueAt);
+  if (reviewDueAt === undefined) return fail("วันที่กำหนดทบทวนไม่ถูกต้อง");
+
+  const before = await prisma.riskRegister.findUnique({ where: { id: input.riskId } });
+  if (!before) return fail("ไม่พบรายการทะเบียน");
+
+  const stamp = new Date().toLocaleDateString("th-TH", { timeZone: "Asia/Bangkok", day: "numeric", month: "short", year: "numeric" });
+  const extraMeasures = [before.extraMeasures?.trim(), `[${stamp}] ${measures}`].filter(Boolean).join("\n").slice(0, 5000);
+  const changed = l != null && i != null && (l !== before.residualLikelihood || i !== before.residualImpact);
+  const score = l != null && i != null ? calcScore(l, i) : null;
+
+  await prisma.$transaction(async (tx) => {
+    await tx.riskRegister.update({
+      where: { id: before.id },
+      data: {
+        extraMeasures,
+        status: input.status,
+        reviewDueAt,
+        reviewedAt: new Date(),
+        ...(changed && score != null
+          ? { residualLikelihood: l, residualImpact: i, residualScore: score, residualLevel: levelOf(score) }
+          : {}),
+      },
+    });
+    await logRegister(tx, {
+      riskId: before.id,
+      event: "REVIEW",
+      actorId: user.id,
+      fromScore: changed ? before.residualScore : null,
+      level: changed && l != null && i != null ? { likelihood: l, impact: i } : null,
+      measures,
+      note: [
+        input.status !== before.status ? `สถานะ: ${input.status === "ACTIVE" ? "ใช้งาน" : input.status === "MONITORING" ? "เฝ้าติดตาม" : "เลิกใช้"}` : null,
+        input.note?.trim() || null,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    });
   });
   revalidatePath("/risk-register", "layout");
   return { ok: true };

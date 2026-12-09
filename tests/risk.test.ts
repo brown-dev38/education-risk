@@ -6,6 +6,7 @@ import {
   countRecurrence,
   DEFAULT_RISK_SETTINGS,
   DEFAULT_SCALES,
+  isOutsideRecurrenceWindow,
   levelOf,
   parseScale,
   suggestLikelihood,
@@ -51,6 +52,29 @@ describe("countRecurrence", () => {
 
   it("ไม่นับเหตุการณ์ในอนาคต", () => {
     assert.equal(countRecurrence([daysAgo(-1), daysAgo(1)], asOf, 30), 1);
+  });
+});
+
+describe("isOutsideRecurrenceWindow", () => {
+  const asOf = new Date("2026-12-01T00:00:00Z");
+  const daysAgo = (n: number) => new Date(asOf.getTime() - n * 86_400_000);
+
+  it("ขอบวันแรกของช่วงยังอยู่ในช่วง เลยไป 1 วันหลุดช่วง", () => {
+    assert.equal(isOutsideRecurrenceWindow(daysAgo(89), asOf, 90), false);
+    assert.equal(isOutsideRecurrenceWindow(daysAgo(90), asOf, 90), false);
+    assert.equal(isOutsideRecurrenceWindow(daysAgo(91), asOf, 90), true);
+  });
+
+  it("สอดคล้องกับ countRecurrence", () => {
+    for (const n of [0, 30, 90, 91, 200]) {
+      const d = daysAgo(n);
+      assert.equal(isOutsideRecurrenceWindow(d, asOf, 90), countRecurrence([d], asOf, 90) === 0);
+    }
+  });
+
+  it("ใช้ windowDays ที่ตั้งเอง", () => {
+    assert.equal(isOutsideRecurrenceWindow(daysAgo(120), asOf, 180), false);
+    assert.equal(isOutsideRecurrenceWindow(daysAgo(120), asOf, 90), true);
   });
 });
 

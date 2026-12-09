@@ -11,6 +11,7 @@ import RiskBadge from "@/components/risk-badge";
 import RiskScalePicker from "@/components/risk-scale-picker";
 import { RISK_LEVEL_META } from "@/lib/constants";
 import type { RegisterRow } from "@/lib/queries";
+import AssigneeSelect, { type DepartmentOption } from "./assignee-select";
 import { committeeTriggers, levelOf, suggestLikelihood, TRIGGER_LABEL, type RiskSettings } from "@/lib/risk";
 
 type Option = { id: number; name: string };
@@ -24,6 +25,7 @@ type Values = {
   impact?: number;
   updateRegister: boolean;
   departmentId?: number;
+  assigneeIds?: number[];
   dueDate: Dayjs;
   screeningNote?: string;
 };
@@ -47,7 +49,7 @@ export default function ScreeningForm({
   };
   register: RegisterRow[];
   categories: CategoryOption[];
-  departments: Option[];
+  departments: DepartmentOption[];
   settings: RiskSettings;
 }) {
   const [form] = Form.useForm<Values>();
@@ -90,6 +92,7 @@ export default function ScreeningForm({
         impact: v.impact!,
         updateRegister: linked && v.updateRegister,
         departmentId: v.departmentId!,
+        assigneeIds: v.assigneeIds ?? [],
         dueDate: v.dueDate.endOf("day").toISOString(),
         screeningNote: v.screeningNote,
       });
@@ -217,6 +220,7 @@ export default function ScreeningForm({
           </Form.Item>
         </Col>
       </Row>
+      <AssigneeSelect departments={departments} />
       <Form.Item name="screeningNote" label="หมายเหตุคัดกรอง">
         <Input.TextArea rows={2} maxLength={5000} placeholder="ข้อมูลเพิ่มเติมถึงหน่วยงาน" />
       </Form.Item>

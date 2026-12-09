@@ -60,16 +60,19 @@ model User {
   updatedAt    DateTime    @updatedAt
 
   roles             UserRole[]
-  reports           RiskReport[]        @relation("Reporter")
+  reports           RiskReport[]          @relation("Reporter")
   actionReports     ActionReport[]
-  assessments       RiskAssessment[]    @relation("Assessor")
-  confirmations     RiskAssessment[]    @relation("Confirmer")
+  assessments       RiskAssessment[]      @relation("Assessor")
+  confirmations     RiskAssessment[]      @relation("Confirmer")
   recordedDecisions CommitteeDecision[]
   meetingsCreated   CommitteeMeeting[]
   attachments       Attachment[]
   statusChanges     StatusHistory[]
   comments          Comment[]
   notifications     Notification[]
+  assignedReports   ReportAssignee[]      @relation("Assignee")
+  registerEvents    RiskRegisterHistory[]
+  assignmentsMade   ReportAssignee[]      @relation("Assigner")
 }
 
 model UserRole {
@@ -182,6 +185,7 @@ model RiskRegister {
   updatedAt          DateTime       @updatedAt
 
   reports RiskReport[]
+  history RiskRegisterHistory[]
 
   @@index([currentLevel])
 }
@@ -229,15 +233,17 @@ model RiskReport {
   createdAt        DateTime       @default(now())
   updatedAt        DateTime       @updatedAt
 
-  actions       ActionReport[]
-  assessments   RiskAssessment[]
-  decisions     CommitteeDecision[]
-  agendaItems   AgendaItem[]
-  referral      ExternalReferral?
-  attachments   Attachment[]
-  history       StatusHistory[]
-  comments      Comment[]
-  notifications Notification[]
+  actions        ActionReport[]
+  assessments    RiskAssessment[]
+  decisions      CommitteeDecision[]
+  agendaItems    AgendaItem[]
+  referral       ExternalReferral?
+  attachments    Attachment[]
+  history        StatusHistory[]
+  comments       Comment[]
+  notifications  Notification[]
+  assignees      ReportAssignee[]
+  registerEvents RiskRegisterHistory[]
 
   @@index([status])
   @@index([departmentId, status])
@@ -247,18 +253,19 @@ model RiskReport {
 
 /// ผลการแก้ไข (รอบแรก) หรือผลดำเนินมาตรการ (รอบถัดไป)
 model ActionReport {
-  id          Int           @id @default(autoincrement())
-  reportId    Int
-  report      RiskReport    @relation(fields: [reportId], references: [id], onDelete: Cascade)
-  round       Int
-  rootCause   String?       @db.Text
-  actionTaken String        @db.Text
-  outcome     ActionOutcome
+  id               Int           @id @default(autoincrement())
+  reportId         Int
+  report           RiskReport    @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  round            Int
+  rootCause        String?       @db.Text
+  actionTaken      String        @db.Text
+  outcome          ActionOutcome
+  unresolvedReason String?       @db.Text // เหตุผลที่ยุติปัญหาไม่ได้ (บังคับเมื่อ outcome = UNRESOLVED)
   /// มาตรการแก้ไขและป้องกัน [{ type: "CORRECTIVE" | "PREVENTIVE", detail }]
-  measures    Json?
-  createdById Int
-  createdBy   User          @relation(fields: [createdById], references: [id])
-  createdAt   DateTime      @default(now())
+  measures         Json?
+  createdById      Int
+  createdBy        User          @relation(fields: [createdById], references: [id])
+  createdAt        DateTime      @default(now())
 
   @@index([reportId])
 }
@@ -406,4 +413,51 @@ model Setting {
   key   String @id
   /// ตัวเลข หรือ JSON (เช่น คำอธิบายระดับ 1–5)
   value String @db.Text
+}
+
+/// ผู้รับผิดชอบรายบุคคลในหน่วยงานที่ได้รับมอบหมาย (ระบุตอนคัดกรอง ไม่บังคับ)
+model ReportAssignee {
+  reportId     Int
+  report       RiskReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  userId       Int
+  user         User       @relation("Assignee", fields: [userId], references: [id])
+  assignedById Int
+  assignedBy   User       @relation("Assigner", fields: [assignedById], references: [id])
+  createdAt    DateTime   @default(now())
+
+  @@id([reportId, userId])
+  @@index([userId])
+}
+
+enum RegisterEvent {
+  CREATE
+  ASSESSMENT
+  REVIEW
+  COMMITTEE
+  EDIT
+}
+
+/// ประวัติระดับความเสี่ยงคงเหลือและมาตรการของรายการทะเบียน (append-only)
+/// residual ของทะเบียน = เหตุการณ์ล่าสุด (ประเมินจากเรื่อง / ทบทวน-ออกมาตรการ / มติกรรมการ / แก้ไข)
+model RiskRegisterHistory {
+  id         Int           @id @default(autoincrement())
+  riskId     Int
+  risk       RiskRegister  @relation(fields: [riskId], references: [id], onDelete: Cascade)
+  event      RegisterEvent
+  reportId   Int?
+  report     RiskReport?   @relation(fields: [reportId], references: [id], onDelete: SetNull)
+  /// คะแนนคงเหลือก่อนเหตุการณ์นี้ (null = ยังไม่เคยมี)
+  fromScore  Int?
+  /// ระดับคงเหลือหลังเหตุการณ์นี้ (null = ไม่เปลี่ยนระดับ)
+  likelihood Int?
+  impact     Int?
+  score      Int?
+  /// มาตรการที่ออกครั้งนี้
+  measures   String?       @db.Text
+  note       String?       @db.Text
+  actorId    Int
+  actor      User          @relation(fields: [actorId], references: [id])
+  createdAt  DateTime      @default(now())
+
+  @@index([riskId, createdAt])
 }

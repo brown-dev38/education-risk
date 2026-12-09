@@ -6,6 +6,7 @@ import { revalidatePath } from "next/cache";
 import { date, fail, int, type ActionResult } from "@/lib/action-result";
 import { requireRole } from "@/lib/auth";
 import { notify, notifyDepartment } from "@/lib/notify";
+import { logRegister } from "@/lib/register-history";
 import { prisma } from "@/lib/prisma";
 import { removeFiles, saveFiles, validateFiles } from "@/lib/storage";
 import { errorMessage, transition, WorkflowError } from "@/lib/workflow-server";
@@ -210,6 +211,14 @@ export async function recordDecision(input: DecisionRecordInput): Promise<Action
           select: { code: true, title: true, ownerDepartmentId: true },
         });
         registerNote = ` · อัปเดตมาตรการในทะเบียน ${reg.code}`;
+        await logRegister(tx, {
+          riskId: report.riskId,
+          event: "COMMITTEE",
+          actorId: user.id,
+          reportId: report.id,
+          measures: ru.extraMeasures,
+          note: `มติที่ประชุม ${meeting.meetingNo} (${report.code}): ${summary}`,
+        });
         await notifyDepartment(
           tx,
           reg.ownerDepartmentId,

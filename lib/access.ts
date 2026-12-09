@@ -13,9 +13,24 @@ export function seesAllReports(user: { roles: Role[] }) {
 /** export ได้: SECRETARY, COMMITTEE, ADMIN */
 export const canExport = seesAllReports;
 
-/** เงื่อนไขเรื่องที่ผู้ใช้เปิดดูได้ (docs/DESIGN.md ข้อ 8) */
-export function reportScope(user: CurrentUser): Prisma.RiskReportWhereInput {
-  return seesAllReports(user) ? {} : { reporterId: user.id };
+/** เรื่องที่มอบหมายให้หน่วยงานแล้ว (ผ่านการคัดกรอง) — สมาชิกหน่วยงานเห็นและบันทึกผลแก้ไขได้ */
+export function departmentTasksWhere(departmentId: number): Prisma.RiskReportWhereInput {
+  return { departmentId, status: { not: "SUBMITTED" } };
+}
+
+/** เงื่อนไขเรื่องที่ผู้ใช้เปิดดูได้ (docs/DESIGN.md ข้อ 8): staff ทุกเรื่อง · คนอื่น เรื่องที่ตนรายงาน + งานของหน่วยงานตน */
+export function reportScope(user: Pick<CurrentUser, "id" | "roles" | "departmentId">): Prisma.RiskReportWhereInput {
+  if (seesAllReports(user)) return {};
+  if (user.departmentId == null) return { reporterId: user.id };
+  return { OR: [{ reporterId: user.id }, departmentTasksWhere(user.departmentId)] };
+}
+
+/** สมาชิกของหน่วยงานที่ได้รับมอบหมายเรื่องนี้ (ไม่จำกัด role) */
+export function isDepartmentMember(
+  user: { departmentId: number | null },
+  report: { departmentId: number | null; status: string },
+) {
+  return user.departmentId != null && report.departmentId === user.departmentId && report.status !== "SUBMITTED";
 }
 
 /** แสดงชื่อผู้รายงานได้หรือไม่ (เรื่องไม่ระบุตัวตน เห็นเฉพาะเลขานุการ/ผู้ดูแล และตัวผู้รายงานเอง) */

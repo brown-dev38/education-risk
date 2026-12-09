@@ -5,6 +5,7 @@ import type { TableColumnsType } from "antd";
 import { Plus, Repeat } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
+import MatrixCellModal from "@/components/dashboard/matrix-cell-modal";
 import RiskMatrix from "@/components/dashboard/risk-matrix";
 import PageHeader from "@/components/page-header";
 import RiskBadge from "@/components/risk-badge";
@@ -36,6 +37,7 @@ export default function RegisterView({
   const [level, setLevel] = useState<RiskLevel | "ALL">("ALL");
   const [q, setQ] = useState("");
   const [modal, setModal] = useState<{ open: boolean; row?: RegisterRow }>({ open: false });
+  const [cell, setCell] = useState<[number, number] | null>(null);
 
   const active = rows.filter((r) => r.status !== "RETIRED");
   const filtered = useMemo(
@@ -207,11 +209,25 @@ export default function RegisterView({
         </Col>
         <Col xs={24} xl={7}>
           <Card title="ตำแหน่งบน Risk Matrix">
-            <RiskMatrix counts={counts} unit="รายการ" />
+            <RiskMatrix counts={counts} unit="รายการ" onCellClick={(l, i) => setCell([l, i])} />
             <div className="mt-2 text-xs text-ink-muted">ใช้ระดับคงเหลือ ถ้าประเมินแล้ว ไม่เช่นนั้นใช้ระดับก่อนมาตรการ</div>
           </Card>
         </Col>
       </Row>
+
+      <MatrixCellModal
+        cell={cell}
+        unit="รายการ"
+        note="รายการที่ใช้งาน · ระดับล่าสุด"
+        items={
+          cell
+            ? active
+                .filter((r) => r.latestLikelihood === cell[0] && r.latestImpact === cell[1])
+                .map((r) => ({ id: r.id, code: r.code, title: r.title, href: `/risk-register/${r.id}`, badge: REGISTER_STATUS[r.status] }))
+            : []
+        }
+        onClose={() => setCell(null)}
+      />
 
       {canEdit && (
         <RiskFormModal

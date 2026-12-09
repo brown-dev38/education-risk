@@ -26,6 +26,8 @@ export default function AddToRegisterButton({
     reportedSeverity: number | null;
     /** ประเมินเบื้องต้นตอนคัดกรอง (ถ้ามี) ใช้เป็นระดับตั้งต้น */
     initial?: { likelihood: number; impact: number } | null;
+    /** ผลประเมินหลังแก้ไขรอบล่าสุด (ถ้ามี) บันทึกเป็นระดับคงเหลือของรายการทะเบียนอัตโนมัติ */
+    residual?: { likelihood: number; impact: number; score: number } | null;
   };
   categories: (Option & { departmentId?: number | null })[];
   departments: Option[];
@@ -133,9 +135,17 @@ export default function AddToRegisterButton({
           </Row>
           {likelihood && impact ? (
             <div className="flex items-center gap-2 text-sm">
-              คะแนน {likelihood} × {impact} = <RiskBadge score={likelihood * impact} />
+              ก่อนมาตรการ {likelihood} × {impact} = <RiskBadge score={likelihood * impact} />
+              <span className="text-xs text-ink-muted">(ตั้งต้นจากการประเมินเบื้องต้นตอนคัดกรอง)</span>
             </div>
           ) : null}
+          {report.residual && (
+            <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+              ระดับคงเหลือ (หลังมาตรการ) {report.residual.likelihood} × {report.residual.impact} ={" "}
+              <RiskBadge score={report.residual.score} />
+              <span className="text-xs text-ink-muted">บันทึกให้อัตโนมัติจากผลประเมินหลังแก้ไขของเรื่องนี้</span>
+            </div>
+          )}
         </Form>
       </Modal>
     </>

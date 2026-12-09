@@ -75,6 +75,19 @@ export function countRecurrence(occurrences: Date[], asOf: Date, windowDays: num
 }
 
 /**
+ * เรื่องที่เกิดเหตุก่อนช่วง windowDays ย้อนหลังจาก asOf จึงไม่ถูกนับในเกณฑ์เกิดซ้ำแล้ว
+ * ใช้ขอบเดียวกับ countRecurrence (เกิดตรงวันแรกของช่วงยังนับ)
+ */
+export function isOutsideRecurrenceWindow(occurredAt: Date, asOf: Date, windowDays: number): boolean {
+  return occurredAt.getTime() < asOf.getTime() - windowDays * DAY_MS;
+}
+
+/** วันตัดของช่วงนับเกิดซ้ำ: เรื่องที่ occurredAt < ค่านี้ ถือว่าเลยช่วงแล้ว */
+export function recurrenceCutoff(asOf: Date, windowDays: number): Date {
+  return new Date(asOf.getTime() - windowDays * DAY_MS);
+}
+
+/**
  * เสนอระดับโอกาสเกิดจากความถี่จริง (ข้อ 5.1) แปลงเป็นอัตราต่อปีก่อนเทียบเกณฑ์
  * 1: ≤1/ปี · 2: ~1/ภาค (≤2/ปี) · 3: 2–3/ภาค (≤6/ปี) · 4: ≥1/เดือน (<52/ปี) · 5: ≥1/สัปดาห์
  */

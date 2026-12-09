@@ -1,5 +1,6 @@
 import {
   BookMarked,
+  Briefcase,
   ClipboardList,
   FilePlus2,
   FolderHeart,
@@ -12,8 +13,9 @@ import {
 import type { ReactNode } from "react";
 import type { Role } from "./workflow";
 
-/** roles ว่าง = ทุก role เห็น */
-export type NavItem = { href: string; label: string; icon: ReactNode; roles?: Role[] };
+/** roles ว่าง = ทุก role เห็น · needsDepartment = เห็นเฉพาะผู้ที่สังกัดหน่วยงาน */
+export type NavItem = { href: string; label: string; icon: ReactNode; roles?: Role[]; needsDepartment?: true };
+export type NavViewer = { roles: Role[]; hasDepartment: boolean };
 export type NavGroup = { title: string; items: NavItem[] };
 
 const icon = (Icon: typeof Inbox) => <Icon size={18} strokeWidth={1.9} />;
@@ -30,6 +32,7 @@ export const navGroups: NavGroup[] = [
   {
     title: "จัดการเรื่อง",
     items: [
+      { href: "/department", label: "งานของหน่วยงาน", icon: icon(Briefcase), needsDepartment: true },
       { href: "/inbox", label: "งานรอดำเนินการ", icon: icon(Inbox), roles: ["SECRETARY", "ADMIN"] },
       { href: "/reports", label: "เรื่องทั้งหมด", icon: icon(ClipboardList), roles: ["SECRETARY", "ADMIN", "COMMITTEE"] },
       { href: "/risk-register", label: "ทะเบียนความเสี่ยง", icon: icon(BookMarked), roles: ["SECRETARY", "ADMIN", "COMMITTEE"] },
@@ -45,14 +48,15 @@ export const navGroups: NavGroup[] = [
   },
 ];
 
-export function canSee(item: NavItem, roles: Role[]) {
-  return !item.roles || item.roles.some((r) => roles.includes(r));
+export function canSee(item: NavItem, viewer: NavViewer) {
+  if (item.needsDepartment && !viewer.hasDepartment) return false;
+  return !item.roles || item.roles.some((r) => viewer.roles.includes(r));
 }
 
 /** เมนูที่ผู้ใช้ที่มี roles นี้มองเห็น (ตัดกลุ่มว่างทิ้ง) */
-export function navFor(roles: Role[]): NavGroup[] {
+export function navFor(viewer: NavViewer): NavGroup[] {
   return navGroups
-    .map((g) => ({ ...g, items: g.items.filter((i) => canSee(i, roles)) }))
+    .map((g) => ({ ...g, items: g.items.filter((i) => canSee(i, viewer)) }))
     .filter((g) => g.items.length > 0);
 }
 

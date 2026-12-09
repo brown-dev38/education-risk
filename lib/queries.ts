@@ -1,10 +1,12 @@
 import "server-only";
 import type { Prisma } from "@/lib/generated/prisma/client";
-import { canSeeReporter, reportScope, seesAllReports } from "@/lib/access";
+import { canSeeReporter, departmentTasksWhere, isDepartmentMember, reportScope, seesAllReports } from "@/lib/access";
 import type { CurrentUser } from "@/lib/auth";
 import { getLookupOptions } from "@/lib/lookups-server";
 import { prisma } from "@/lib/prisma";
+import { recurrenceCutoff } from "@/lib/risk";
 import { getRiskSettings } from "@/lib/settings";
+import { SIMILAR_WINDOW_DAYS, type SimilarReport } from "@/lib/similar";
 import type { ReportStatus } from "@/lib/workflow";
 
 export type ReportListRow = {
@@ -20,9 +22,18 @@ export type ReportListRow = {
   occurredAt: string;
   createdAt: string;
   dueDate: string | null;
+  /** เกิดเหตุเกินช่วงนับเกิดซ้ำ (recurrence.windowDays) แล้ว คำนวณสดตอนโหลด · false ถ้าไม่ได้คำนวณ */
+  windowExpired: boolean;
+  /** เลขที่เรื่องหลัก เมื่อถูกรวมเป็นเรื่องซ้ำ */
+  duplicateOfCode: string | null;
+  /** ผู้รับผิดชอบรายบุคคล (ชื่อ) */
+  assignees: string[];
 };
 
-export type ReportFilters = { status?: ReportStatus; urgent?: boolean; q?: string; from?: Date; to?: Date };
+/** in = ยังอยู่ในช่วงนับเกิดซ้ำ, out = เลยช่วงแล้ว (ไม่นับเรื่องที่ยกเลิก) */
+export type WindowFilter = "in" | "out";
+
+export type ReportFilters = { status?: ReportStatus; urgent?: boolean; q?: string; from?: Date; to?: Date; window?: WindowFilter };
 
 const listSelect = {
   id: true,
@@ -37,11 +48,13 @@ const listSelect = {
   category: { select: { name: true } },
   department: { select: { name: true } },
   assessments: { orderBy: { createdAt: "desc" }, take: 1, select: { score: true } },
+  duplicateOf: { select: { code: true } },
+  assignees: { orderBy: { createdAt: "asc" }, select: { user: { select: { name: true } } } },
 } satisfies Prisma.RiskReportSelect;
 
 type ListRow = Prisma.RiskReportGetPayload<{ select: typeof listSelect }>;
 
-function toRow(r: ListRow): ReportListRow {
+function toRow(r: ListRow, cutoff?: Date): ReportListRow {
   return {
     id: r.id,
     code: r.code,
@@ -55,13 +68,23 @@ function toRow(r: ListRow): ReportListRow {
     occurredAt: r.occurredAt.toISOString(),
     createdAt: r.createdAt.toISOString(),
     dueDate: r.dueDate?.toISOString() ?? null,
+    windowExpired: cutoff != null && r.status !== "CANCELLED" && r.occurredAt < cutoff,
+    duplicateOfCode: r.duplicateOf?.code ?? null,
+    assignees: r.assignees.map((a) => a.user.name),
   };
+}
+
+/** วันตัดช่วงนับเกิดซ้ำ ณ ตอนนี้ ตามค่าที่ตั้งไว้ */
+export async function recurrenceWindow() {
+  const settings = await getRiskSettings();
+  return { windowDays: settings.recurrenceWindowDays, cutoff: recurrenceCutoff(new Date(), settings.recurrenceWindowDays) };
 }
 
 /** เหตุเร่งด่วนที่ยังไม่ปิดขึ้นก่อน แล้วเรียงจากใหม่ไปเก่า */
 const listOrder: Prisma.RiskReportOrderByWithRelationInput[] = [{ isUrgent: "desc" }, { createdAt: "desc" }];
 
 export async function listReports(user: CurrentUser, filters: ReportFilters & { mine?: boolean } = {}) {
+  const { cutoff } = await recurrenceWindow();
   const where: Prisma.RiskReportWhereInput = {
     AND: [
       filters.mine ? { reporterId: user.id } : reportScope(user),
@@ -69,10 +92,104 @@ export async function listReports(user: CurrentUser, filters: ReportFilters & { 
       filters.from || filters.to ? { occurredAt: { ...(filters.from ? { gte: filters.from } : {}), ...(filters.to ? { lte: filters.to } : {}) } } : {},
       filters.urgent ? { isUrgent: true, status: { notIn: ["CLOSED", "CANCELLED"] } } : {},
       filters.q ? { OR: [{ code: { contains: filters.q } }, { title: { contains: filters.q } }] } : {},
+      filters.window === "in" ? { occurredAt: { gte: cutoff } } : {},
+      filters.window === "out" ? { occurredAt: { lt: cutoff }, status: { not: "CANCELLED" } } : {},
     ],
   };
   const rows = await prisma.riskReport.findMany({ where, select: listSelect, orderBy: listOrder, take: 500 });
-  return rows.map(toRow);
+  return rows.map((r) => toRow(r, cutoff));
+}
+
+/** งานของหน่วยงานตน (เรื่องที่ผ่านการคัดกรองและมอบหมายให้หน่วยงาน) */
+export async function listDepartmentTasks(user: CurrentUser, opts: { open?: boolean; mine?: boolean } = {}) {
+  if (user.departmentId == null) return [];
+  const [rows, { cutoff }] = await Promise.all([
+    prisma.riskReport.findMany({
+      where: {
+        AND: [
+          departmentTasksWhere(user.departmentId),
+          opts.open ? { status: "IN_PROGRESS" } : {},
+          opts.mine ? { assignees: { some: { userId: user.id } } } : {},
+        ],
+      },
+      select: listSelect,
+      orderBy: [{ isUrgent: "desc" }, { dueDate: "asc" }, { createdAt: "desc" }],
+      take: 500,
+    }),
+    recurrenceWindow(),
+  ]);
+  return rows.map((r) => toRow(r, cutoff));
+}
+
+export type DepartmentHistoryRow = {
+  id: number;
+  code: string;
+  title: string;
+  category: string;
+  status: ReportStatus;
+  isUrgent: boolean;
+  assignees: string[];
+  dueDate: string | null;
+  closedAt: string | null;
+  /** จำนวนรอบที่บันทึกผลการแก้ไข */
+  rounds: number;
+  /** ผลการแก้ไขรอบล่าสุด */
+  lastAction: { outcome: "RESOLVED" | "UNRESOLVED"; by: string; at: string; measures: number } | null;
+};
+
+/** ประวัติงานของหน่วยงาน: เรื่องที่พ้นขั้นหน่วยงานดำเนินการแล้ว (ปิดเรื่อง / เข้ากรรมการ ฯลฯ) ใหม่สุดก่อน */
+export async function listDepartmentHistory(user: CurrentUser, opts: { mine?: boolean } = {}): Promise<DepartmentHistoryRow[]> {
+  if (user.departmentId == null) return [];
+  const rows = await prisma.riskReport.findMany({
+    where: {
+      AND: [
+        departmentTasksWhere(user.departmentId),
+        { status: { not: "IN_PROGRESS" } },
+        opts.mine ? { assignees: { some: { userId: user.id } } } : {},
+      ],
+    },
+    select: {
+      id: true,
+      code: true,
+      title: true,
+      status: true,
+      isUrgent: true,
+      dueDate: true,
+      closedAt: true,
+      updatedAt: true,
+      category: { select: { name: true } },
+      assignees: { orderBy: { createdAt: "asc" }, select: { user: { select: { name: true } } } },
+      actions: {
+        orderBy: { round: "desc" },
+        select: { outcome: true, createdAt: true, measures: true, createdBy: { select: { name: true } } },
+      },
+    },
+    orderBy: [{ closedAt: "desc" }, { updatedAt: "desc" }],
+    take: 500,
+  });
+  return rows.map((r) => {
+    const last = r.actions[0];
+    return {
+      id: r.id,
+      code: r.code,
+      title: r.title,
+      category: r.category.name,
+      status: r.status,
+      isUrgent: r.isUrgent,
+      assignees: r.assignees.map((a) => a.user.name),
+      dueDate: r.dueDate?.toISOString() ?? null,
+      closedAt: r.closedAt?.toISOString() ?? null,
+      rounds: r.actions.length,
+      lastAction: last
+        ? {
+            outcome: last.outcome,
+            by: last.createdBy.name,
+            at: last.createdAt.toISOString(),
+            measures: Array.isArray(last.measures) ? last.measures.length : 0,
+          }
+        : null,
+    };
+  });
 }
 
 /** งานที่รอผู้ใช้ดำเนินการ ตามตาราง transition */
@@ -82,8 +199,11 @@ export async function listInbox(user: CurrentUser) {
     or.push({ status: { in: ["SUBMITTED", "IN_PROGRESS", "COMMITTEE_REVIEW", "EXTERNAL_REFERRAL"] } });
   }
   if (or.length === 0) return [];
-  const rows = await prisma.riskReport.findMany({ where: { OR: or }, select: listSelect, orderBy: listOrder, take: 500 });
-  return rows.map(toRow);
+  const [rows, { cutoff }] = await Promise.all([
+    prisma.riskReport.findMany({ where: { OR: or }, select: listSelect, orderBy: listOrder, take: 500 }),
+    recurrenceWindow(),
+  ]);
+  return rows.map((r) => toRow(r, cutoff));
 }
 
 export async function getReportDetail(user: CurrentUser, id: number) {
@@ -96,7 +216,7 @@ export async function getReportDetail(user: CurrentUser, id: number) {
       yearLevels: { select: { id: true, name: true, sortOrder: true }, orderBy: { sortOrder: "asc" } },
       reporter: { select: { id: true, name: true, email: true } },
       risk: { include: { ownerDepartment: true } },
-      duplicateOf: { select: { id: true, code: true, title: true } },
+      duplicateOf: { select: { id: true, code: true, title: true, status: true } },
       referral: true,
       actions: { orderBy: { round: "asc" }, include: { createdBy: { select: { name: true } } } },
       decisions: { orderBy: { id: "asc" }, include: { meeting: { select: { id: true, meetingNo: true, meetingDate: true } } } },
@@ -104,9 +224,38 @@ export async function getReportDetail(user: CurrentUser, id: number) {
       attachments: { orderBy: { createdAt: "asc" }, include: { uploadedBy: { select: { name: true } } } },
       assessments: { orderBy: { createdAt: "asc" }, include: { assessedBy: { select: { name: true } } } },
       history: { orderBy: { createdAt: "asc" }, include: { actor: { select: { name: true } } } },
+      assignees: { orderBy: { createdAt: "asc" }, select: { user: { select: { id: true, name: true } } } },
     },
   });
   if (!report) return null;
+
+  // สมาชิกหน่วยงานที่รับผิดชอบ (ไม่ใช่ staff): เห็นรายละเอียดเหตุการณ์ คำสั่งคัดกรอง ผู้รับผิดชอบ ผลแก้ไขทุกรอบ
+  // ไม่เห็นผลประเมิน มติ/วาระกรรมการ และทะเบียน · ผู้รายงานเรื่องไม่ระบุตัวตนถูกปิดตามด้านล่าง
+  if (!seesAllReports(user) && isDepartmentMember(user, report)) {
+    const HIDDEN = "ผู้รายงาน (ไม่เปิดเผย)";
+    const hide = !canSeeReporter(user, report);
+    const isReporter = (id: number) => hide && id === report.reporterId;
+    return {
+      ...report,
+      ...(hide ? { reporter: null, reporterId: 0 } : {}),
+      risk: null,
+      decisions: [],
+      agendaItems: [],
+      assessments: [],
+      committeeWatch: false,
+      attachments: report.attachments.map((a) =>
+        isReporter(a.uploadedById) ? { ...a, uploadedById: 0, uploadedBy: { name: HIDDEN } } : a,
+      ),
+      // เฉพาะการเปลี่ยนขั้นหลัก + การบันทึกผลแก้ไข (ไม่รวมบันทึกการประเมิน/แก้ไขข้อมูลภายใน)
+      history: report.history
+        .filter((h) => h.from !== h.to || h.note?.startsWith("บันทึกผลการแก้ไข"))
+        .map((h) => ({
+          ...h,
+          note: h.to === "CLOSED" || h.to === "CANCELLED" ? report.closingSummary : h.from === h.to ? h.note : null,
+          ...(isReporter(h.actorId) ? { actorId: 0, actor: { name: HIDDEN } } : {}),
+        })),
+    };
+  }
 
   // USER (ผู้รายงาน) เห็นเฉพาะสถานะ รายละเอียดที่ตนเขียน ไฟล์ที่ตนแนบ ข้อความตอนปิดเรื่อง
   // และเมื่อปิดเรื่องแล้ว: การแก้ไขของหน่วยงาน (การแก้ไข มาตรการ ผล — ไม่รวมสาเหตุ ผลประเมิน มติ)
@@ -116,14 +265,16 @@ export async function getReportDetail(user: CurrentUser, id: number) {
       risk: null,
       actions:
         report.status === "CLOSED"
-          ? report.actions.map((a) => ({ ...a, rootCause: null, createdById: 0, createdBy: { name: "" } }))
+          ? report.actions.map((a) => ({ ...a, rootCause: null, unresolvedReason: null, createdById: 0, createdBy: { name: "" } }))
           : [],
       decisions: [],
       agendaItems: [],
       assessments: [],
       screeningNote: null,
       committeeWatch: false,
-      duplicateOf: report.duplicateOf ? { id: 0, code: report.duplicateOf.code, title: "" } : null,
+      assignees: [],
+      // ผู้รายงานเห็นเลขที่และสถานะของเรื่องหลัก ว่าเรื่องยังดำเนินการต่ออยู่ (ไม่เห็นหัวข้อ/รายละเอียด)
+      duplicateOf: report.duplicateOf ? { id: 0, code: report.duplicateOf.code, title: "", status: report.duplicateOf.status } : null,
       attachments: report.attachments.filter((a) => a.uploadedById === user.id),
       // เฉพาะการเปลี่ยนขั้นหลัก (รอคัดกรอง → หน่วยงานดำเนินการ → ปิดเรื่อง) ไม่รวมประวัติการแก้ไขข้อมูลภายใน
       history: report.history
@@ -159,6 +310,51 @@ export async function getReportDetail(user: CurrentUser, id: number) {
 
 export type ReportDetail = NonNullable<Awaited<ReturnType<typeof getReportDetail>>>;
 
+/**
+ * รายการเทียบเคียงตอนคัดกรอง: เรื่องอื่นในหมวดเดียวกันหรือทะเบียนเดียวกัน
+ * ที่ยังไม่ปิด หรือเกิดห่างจากเรื่องนี้ไม่เกิน SIMILAR_WINDOW_DAYS วัน
+ * ช่วยแยก "ส่งซ้ำ (รวมซ้ำ)" กับ "เหตุการณ์ใหม่ที่เกิดซ้ำ (รับเรื่อง + ผูกทะเบียน)"
+ */
+export async function listSimilarReports(report: { id: number; categoryId: number; riskId: number | null; occurredAt: Date }) {
+  const span = SIMILAR_WINDOW_DAYS * 86_400_000;
+  const near = { gte: new Date(report.occurredAt.getTime() - span), lte: new Date(report.occurredAt.getTime() + span) };
+  const rows = await prisma.riskReport.findMany({
+    where: {
+      id: { not: report.id },
+      status: { not: "CANCELLED" },
+      OR: [{ categoryId: report.categoryId }, ...(report.riskId != null ? [{ riskId: report.riskId }] : [])],
+      AND: [{ OR: [{ status: { notIn: ["CLOSED", "CANCELLED"] } }, { occurredAt: near }] }],
+    },
+    select: {
+      id: true,
+      code: true,
+      title: true,
+      status: true,
+      occurredAt: true,
+      categoryId: true,
+      riskId: true,
+      department: { select: { name: true } },
+      risk: { select: { code: true } },
+    },
+    take: 50,
+  });
+  return rows
+    .map((r): SimilarReport => ({
+      id: r.id,
+      code: r.code,
+      title: r.title,
+      status: r.status,
+      occurredAt: r.occurredAt.toISOString(),
+      daysApart: Math.round(Math.abs(r.occurredAt.getTime() - report.occurredAt.getTime()) / 86_400_000),
+      department: r.department?.name ?? null,
+      riskCode: r.risk?.code ?? null,
+      sameCategory: r.categoryId === report.categoryId,
+      sameRisk: report.riskId != null && r.riskId === report.riskId,
+    }))
+    .sort((a, b) => Number(b.sameRisk) - Number(a.sameRisk) || a.daysApart - b.daysApart)
+    .slice(0, 20);
+}
+
 export async function getFormOptions() {
   const [categories, departments, lookups] = await Promise.all([
     prisma.riskCategory.findMany({
@@ -175,7 +371,8 @@ export async function getFormOptions() {
     prisma.department.findMany({
       where: { active: true },
       orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
-      select: { id: true, name: true },
+      // users = ผู้ใช้ที่ใช้งานอยู่ในหน่วยงาน (ตัวเลือกผู้รับผิดชอบตอนคัดกรอง)
+      select: { id: true, name: true, users: { where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true } } },
     }),
     getLookupOptions(),
   ]);
@@ -285,6 +482,13 @@ export async function getRegisterDetail(id: number) {
           assessments: { orderBy: { createdAt: "asc" }, select: { stage: true, round: true, score: true, createdAt: true } },
         },
       },
+      history: {
+        orderBy: { createdAt: "desc" },
+        include: {
+          actor: { select: { name: true } },
+          report: { select: { id: true, code: true, status: true, departmentId: true } },
+        },
+      },
     },
   });
 }
@@ -299,7 +503,7 @@ export async function listCommitteeBoard() {
       orderBy: listOrder,
     }),
   ]);
-  return { agenda: agenda.map(toRow), watch: watch.map(toRow) };
+  return { agenda: agenda.map((r) => toRow(r)), watch: watch.map((r) => toRow(r)) };
 }
 
 /* ---------------- การประชุมกรรมการ ---------------- */
@@ -371,7 +575,7 @@ export async function getMeetingDetail(id: number) {
                   ownerDepartment: { select: { name: true } },
                 },
               },
-              actions: { orderBy: { round: "desc" }, take: 1, select: { round: true, outcome: true, actionTaken: true } },
+              actions: { orderBy: { round: "desc" }, take: 1, select: { round: true, outcome: true, unresolvedReason: true, actionTaken: true } },
               assessments: {
                 where: { stage: "RESIDUAL" },
                 orderBy: { createdAt: "desc" },
@@ -562,8 +766,8 @@ export async function getDashboard(user: CurrentUser, opts: { view?: MatrixView;
     matrix,
     unassessed,
     urgent: urgent.map((u) => ({ id: u.id, code: u.code, title: u.title, acknowledged: u.urgentAckAt != null })),
-    overdue: overdue.map(toRow),
-    recent: recent.map(toRow),
+    overdue: overdue.map((r) => toRow(r)),
+    recent: recent.map((r) => toRow(r)),
     topRecurring,
     settings: register?.settings ?? null,
   };

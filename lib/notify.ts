@@ -1,4 +1,5 @@
 import "server-only";
+import { departmentTasksWhere } from "@/lib/access";
 import { after } from "next/server";
 import type { Prisma } from "@/lib/generated/prisma/client";
 import { flushEmails } from "@/lib/mail";
@@ -23,7 +24,7 @@ export async function usersWithRole(tx: Tx, role: Role, departmentId?: number | 
 /**
  * แยกผู้ใช้ในหน่วยงานรับผิดชอบเป็น:
  * - staffIds: เห็นหน้าเรื่อง /reports/[id] ได้ (SECRETARY / ADMIN / COMMITTEE)
- * - memberIds: บทบาท USER (แจ้งเตือนโดยไม่แนบ reportId เพื่อไม่ให้คลิกแล้วติด 404)
+ * - memberIds: บทบาท USER — แนบ reportId เฉพาะเมื่อเรื่องมอบหมายให้หน่วยงานนี้แล้ว (เปิดได้ผ่านงานของหน่วยงาน) ไม่เช่นนั้นคลิกแล้วติด 404
  */
 export async function departmentRecipients(tx: Tx, departmentId: number) {
   const rows = await tx.user.findMany({
@@ -84,7 +85,8 @@ export async function notifyDepartment(
     count += await notify(tx, staffIds, staffMessage, reportId, exceptUserId, opts);
   }
   if (memberIds.length) {
-    count += await notify(tx, memberIds, memberMessage, null, exceptUserId, opts);
+    const visible = await tx.riskReport.count({ where: { id: reportId, ...departmentTasksWhere(departmentId) } });
+    count += await notify(tx, memberIds, memberMessage, visible ? reportId : null, exceptUserId, opts);
   }
   return count;
 }

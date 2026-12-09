@@ -2,7 +2,7 @@
 
 import { Avatar, Button, Dropdown, Layout, Menu, Tooltip } from "antd";
 import type { MenuProps } from "antd";
-import { ChevronDown, FilePlus2, LogOut, Menu as MenuIcon, Siren } from "lucide-react";
+import { ChevronDown, FilePlus2, LogOut, Menu as MenuIcon, Siren, UserRound } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -23,6 +23,7 @@ export type ShellUser = {
   email: string;
   roles: Role[];
   departmentName: string | null;
+  hasDepartment: boolean;
 };
 
 const toMenuItem = (item: NavItem) => ({
@@ -53,7 +54,10 @@ export default function AppShell({
   const current = matchNav(pathname);
   const [collapsed, setCollapsed] = useState(initialCollapsed);
 
-  const groups = useMemo(() => navFor(user.roles), [user.roles]);
+  const groups = useMemo(
+    () => navFor({ roles: user.roles, hasDepartment: user.hasDepartment }),
+    [user.roles, user.hasDepartment],
+  );
 
   // ขยาย: แสดงชื่อกลุ่ม / ย่อ: เหลือไอคอนคั่นด้วยเส้น
   const menuItems: MenuProps["items"] = useMemo(
@@ -88,6 +92,11 @@ export default function AppShell({
       ),
     },
     { type: "divider" },
+    {
+      key: "profile",
+      icon: <UserRound size={16} />,
+      label: <Link href="/profile">ข้อมูลของฉัน</Link>,
+    },
     {
       key: "logout",
       icon: <LogOut size={16} />,

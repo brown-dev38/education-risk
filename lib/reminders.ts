@@ -84,8 +84,8 @@ export async function runScheduledReminders(now = new Date()): Promise<ReminderS
         ? `${urgentPrefix}เกินกำหนด ${r.code}${deptLabel}: ${r.title} (กำหนด ${dueText})`
         : `${urgentPrefix}ใกล้ครบกำหนด ${r.code}${deptLabel}: ${r.title} (กำหนด ${dueText})`;
       const memberMsg = isOverdue
-        ? `${urgentPrefix}เรื่อง ${r.code} (${r.title}) เกินกำหนด ${dueText} กรุณาเร่งดำเนินการและแจ้งผลกลับเลขานุการ`
-        : `${urgentPrefix}เรื่อง ${r.code} (${r.title}) ใกล้ครบกำหนด ${dueText} กรุณาดำเนินการและแจ้งผลกลับเลขานุการ`;
+        ? `${urgentPrefix}เรื่อง ${r.code} (${r.title}) เกินกำหนด ${dueText} กรุณาเร่งดำเนินการและบันทึกผลในเมนูงานของหน่วยงาน`
+        : `${urgentPrefix}เรื่อง ${r.code} (${r.title}) ใกล้ครบกำหนด ${dueText} กรุณาดำเนินการและบันทึกผลในเมนูงานของหน่วยงาน`;
 
       notificationsCreated += await notify(tx, staffManagers, staffMsg, r.id, undefined, {
         dedupeKey,
