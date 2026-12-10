@@ -6,11 +6,17 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
+    "start:server": "next start -H 127.0.0.1",
     "lint": "eslint",
-    "test": "tsx --test tests/*.test.ts",
+    "test": "tsx --conditions=react-server --import ./tests/unit/setup.ts --test tests/unit/*.test.ts && tsx --test tests/unit/client/*.test.ts",
     "postinstall": "prisma generate",
     "db:migrate": "prisma migrate dev",
-    "db:seed": "prisma db seed"
+    "db:seed": "prisma db seed",
+    "db:export-production": "tsx scripts/export-production-data.ts",
+    "db:seed-production": "tsx prisma/seed-production.ts",
+    "db:clear-data": "tsx scripts/clear-transactional-data.ts",
+    "test:integration": "tsx tests/integration/run.mts",
+    "test:all": "npm test && npm run test:integration"
   },
   "dependencies": {
     "@prisma/adapter-mariadb": "^7.10.0",
@@ -23,6 +29,7 @@
     "next": "16.4.6",
     "next-auth": "^4.24.15",
     "nodemailer": "^7.0.13",
+    "puppeteer-core": "^26.1.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-hot-toast": "^2.6.1",

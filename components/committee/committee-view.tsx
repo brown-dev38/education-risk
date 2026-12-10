@@ -12,6 +12,7 @@ import { fmtDateTime } from "@/lib/format";
 import type { MeetingRow, ReportListRow } from "@/lib/queries";
 import CreateMeetingModal from "./create-meeting-modal";
 import DeleteMeetingButton from "./delete-meeting-button";
+import { tablePagination } from "@/lib/table";
 
 type PendingRow = ReportListRow & { meetings: { id: number; meetingNo: string }[] };
 
@@ -149,7 +150,7 @@ export default function CommitteeView({
           rowKey="id"
           columns={pendingCols}
           dataSource={pending}
-          pagination={false}
+          pagination={tablePagination(pending.length)}
           scroll={{ x: 850 }}
           locale={{ emptyText: "ไม่มีเรื่องรอเข้าที่ประชุม" }}
         />
@@ -160,7 +161,7 @@ export default function CommitteeView({
           rowKey="id"
           columns={meetingCols}
           dataSource={meetings}
-          pagination={meetings.length > 10 ? { pageSize: 10 } : false}
+          pagination={tablePagination(meetings.length)}
           scroll={{ x: 850 }}
           locale={{ emptyText: "ยังไม่มีการประชุม" }}
         />

@@ -2,7 +2,7 @@
 
 import { Button, Card, Col, Input, Row, Segmented, Table, Tooltip } from "antd";
 import type { TableColumnsType } from "antd";
-import { Plus, Repeat } from "lucide-react";
+import { FileDown, Plus, Repeat } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import MatrixCellModal from "@/components/dashboard/matrix-cell-modal";
@@ -15,7 +15,10 @@ import { fmtDate, isOverdue } from "@/lib/format";
 import { emptyLookups, type LookupOptions } from "@/lib/lookups";
 import type { RegisterRow } from "@/lib/queries";
 import { levelOf, type RiskLevel, type RiskSettings } from "@/lib/risk";
+import RegisterPdfButton from "./register-pdf-button";
+import DeleteRiskButton from "./delete-risk-button";
 import RiskFormModal, { REGISTER_STATUS } from "./risk-form-modal";
+import { tablePagination } from "@/lib/table";
 
 type Option = { id: number; name: string };
 
@@ -23,6 +26,7 @@ export default function RegisterView({
   rows,
   settings,
   canEdit,
+  canDelete = false,
   categories,
   departments,
   lookups = emptyLookups(),
@@ -30,6 +34,8 @@ export default function RegisterView({
   rows: RegisterRow[];
   settings: RiskSettings;
   canEdit: boolean;
+  /** ADMIN ลบรายการทะเบียนได้ */
+  canDelete?: boolean;
   categories: Option[];
   departments: Option[];
   lookups?: LookupOptions;
@@ -149,20 +155,30 @@ export default function RegisterView({
       width: 110,
       render: (s: RegisterRow["status"]) => <StatusBadge tone={REGISTER_STATUS[s].tone}>{REGISTER_STATUS[s].label}</StatusBadge>,
     },
-    ...(canEdit
-      ? [
-          {
-            title: "",
-            key: "edit",
-            width: 80,
-            render: (_: unknown, r: RegisterRow) => (
-              <Button size="small" onClick={() => setModal({ open: true, row: r })}>
-                แก้ไข
-              </Button>
-            ),
-          },
-        ]
-      : []),
+    {
+      title: "",
+      key: "actions",
+      width: canEdit ? (canDelete ? 150 : 120) : 56,
+      render: (_: unknown, r: RegisterRow) => (
+        <span className="flex items-center gap-1.5">
+          <Tooltip title="ดาวน์โหลด PDF รายการนี้">
+            <Button
+              size="small"
+              icon={<FileDown size={14} />}
+              href={`/api/export/register/${r.id}/pdf`}
+              download={`${r.code}.pdf`}
+              aria-label={`ดาวน์โหลด PDF ${r.code}`}
+            />
+          </Tooltip>
+          {canEdit && (
+            <Button size="small" onClick={() => setModal({ open: true, row: r })}>
+              แก้ไข
+            </Button>
+          )}
+          {canDelete && <DeleteRiskButton compact riskId={r.id} code={r.code} linkedReports={r.totalReports} />}
+        </span>
+      ),
+    },
   ];
 
   const frequent = active.filter((r) => r.recentCount >= settings.recurrenceThreshold).length;
@@ -174,11 +190,18 @@ export default function RegisterView({
         title="ทะเบียนความเสี่ยง"
         description={`ใช้งาน ${active.length} รายการ · ระดับสูงขึ้นไป ${high} · เกิดซ้ำบ่อย (≥ ${settings.recurrenceThreshold} ครั้ง) ${frequent}`}
         extra={
-          canEdit && (
-            <Button type="primary" icon={<Plus size={16} />} onClick={() => setModal({ open: true })}>
-              เพิ่มรายการ
-            </Button>
-          )
+          <span className="flex flex-wrap gap-2">
+            {/* PDF ตามตัวกรองระดับ / คำค้นที่เลือกอยู่ */}
+            <RegisterPdfButton
+              path="/register"
+              query={new URLSearchParams({ ...(level !== "ALL" ? { level } : {}), ...(q.trim() ? { q: q.trim() } : {}) }).toString()}
+            />
+            {canEdit && (
+              <Button type="primary" icon={<Plus size={16} />} onClick={() => setModal({ open: true })}>
+                เพิ่มรายการ
+              </Button>
+            )}
+          </span>
         }
       />
 
@@ -200,7 +223,7 @@ export default function RegisterView({
               rowKey="id"
               columns={columns}
               dataSource={filtered}
-              pagination={filtered.length > 20 ? { pageSize: 20 } : false}
+              pagination={tablePagination(filtered.length)}
               scroll={{ x: 1350 }}
               rowClassName={(r) => (r.status === "RETIRED" ? "opacity-60" : "")}
               locale={{ emptyText: "ยังไม่มีรายการในทะเบียน" }}

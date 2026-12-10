@@ -16,8 +16,11 @@ import type { RegisterRow } from "@/lib/queries";
 import type { RiskSettings } from "@/lib/risk";
 import type { ReportStatus } from "@/lib/workflow";
 import RegisterHistory, { type RegisterHistoryItem } from "./register-history";
+import RegisterPdfButton from "./register-pdf-button";
 import ReviewModal from "./review-modal";
+import DeleteRiskButton from "./delete-risk-button";
 import RiskFormModal, { REGISTER_STATUS } from "./risk-form-modal";
+import { tablePagination } from "@/lib/table";
 
 type Option = { id: number; name: string };
 type LinkedReport = {
@@ -40,6 +43,7 @@ export default function RegisterDetailView({
   history,
   settings,
   canEdit,
+  canDelete = false,
   categories,
   departments,
   lookups = emptyLookups(),
@@ -49,6 +53,8 @@ export default function RegisterDetailView({
   history: RegisterHistoryItem[];
   settings: RiskSettings;
   canEdit: boolean;
+  /** ADMIN ลบรายการทะเบียนได้ */
+  canDelete?: boolean;
   categories: Option[];
   departments: Option[];
   lookups?: LookupOptions;
@@ -129,14 +135,18 @@ export default function RegisterDetailView({
             </div>
             <h2 className="m-0 mt-1 text-xl font-semibold text-green-dark">{row.title}</h2>
           </div>
-          {canEdit && (
-            <span className="flex flex-wrap gap-2">
-              <Button type="primary" onClick={() => setReviewing(true)}>
-                ทบทวน / ออกมาตรการ
-              </Button>
-              <Button onClick={() => setOpen(true)}>แก้ไขข้อมูล</Button>
-            </span>
-          )}
+          <span className="flex flex-wrap gap-2">
+            <RegisterPdfButton path={`/register/${row.id}`} filename={`${row.code}.pdf`} />
+            {canEdit && (
+              <>
+                <Button type="primary" onClick={() => setReviewing(true)}>
+                  ทบทวน / ออกมาตรการ
+                </Button>
+                <Button onClick={() => setOpen(true)}>แก้ไขข้อมูล</Button>
+              </>
+            )}
+            {canDelete && <DeleteRiskButton riskId={row.id} code={row.code} linkedReports={reports.length} />}
+          </span>
         </div>
       </div>
 
@@ -233,7 +243,7 @@ export default function RegisterDetailView({
           rowKey="id"
           columns={columns}
           dataSource={reports}
-          pagination={reports.length > 20 ? { pageSize: 20 } : false}
+          pagination={tablePagination(reports.length)}
           scroll={{ x: 950 }}
           locale={{ emptyText: "ยังไม่มีเหตุการณ์ที่ผูก" }}
         />

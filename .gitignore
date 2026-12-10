@@ -46,3 +46,8 @@ next-env.d.ts
 
 # ไฟล์แนบที่อัปโหลด
 /storage/
+
+# สำรองฐานข้อมูล / ข้อมูล seed production (มีข้อมูลผู้ใช้ ห้าม commit)
+/backups/
+/prisma/seed-data/
+/logs/

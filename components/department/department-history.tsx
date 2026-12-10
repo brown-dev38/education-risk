@@ -8,6 +8,7 @@ import StatusBadge from "@/components/status-badge";
 import { STATUS_META } from "@/lib/constants";
 import { fmtDate, fmtDateTime } from "@/lib/format";
 import type { DepartmentHistoryRow } from "@/lib/queries";
+import { tablePagination } from "@/lib/table";
 
 /** ประวัติงานที่หน่วยงานทำเสร็จแล้ว: ใครบันทึกผล เมื่อไร ผลเป็นอย่างไร และปิดเรื่องเมื่อไร */
 export default function DepartmentHistory({ rows }: { rows: DepartmentHistoryRow[] }) {
@@ -91,7 +92,7 @@ export default function DepartmentHistory({ rows }: { rows: DepartmentHistoryRow
       rowKey="id"
       columns={columns}
       dataSource={rows}
-      pagination={rows.length > 20 ? { pageSize: 20, showSizeChanger: false } : false}
+      pagination={tablePagination(rows.length)}
       scroll={{ x: 1000 }}
       locale={{ emptyText: "ยังไม่มีงานที่เสร็จแล้ว" }}
     />

@@ -5,9 +5,11 @@ import {
   FilePlus2,
   FolderHeart,
   Gavel,
+  History,
   Inbox,
   LayoutDashboard,
   SlidersHorizontal,
+  UserCog,
   Users,
 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -40,10 +42,15 @@ export const navGroups: NavGroup[] = [
     ],
   },
   {
+    title: "บัญชีของฉัน",
+    items: [{ href: "/profile", label: "แก้ไขข้อมูลบัญชี", icon: icon(UserCog) }],
+  },
+  {
     title: "ผู้ดูแลระบบ",
     items: [
       { href: "/admin/users", label: "ผู้ใช้งาน", icon: icon(Users), roles: ["ADMIN"] },
       { href: "/admin/options", label: "ตั้งค่าข้อมูลพื้นฐาน", icon: icon(SlidersHorizontal), roles: ["ADMIN"] },
+      { href: "/admin/audit", label: "บันทึกการใช้งานระบบ", icon: icon(History), roles: ["ADMIN"] },
     ],
   },
 ];
@@ -62,9 +69,30 @@ export function navFor(viewer: NavViewer): NavGroup[] {
 
 const allItems = navGroups.flatMap((g) => g.items);
 
-/** หาเมนูที่ตรงกับ path ปัจจุบันมากที่สุด (เช่น /reports/new ชนะ /reports) */
-export function matchNav(pathname: string): NavItem | undefined {
-  return allItems
+/** หาเมนูที่ตรงกับ path ปัจจุบันมากที่สุด (เช่น /reports/new ชนะ /reports) — ค้นเฉพาะ items ที่ให้มา (ค่าเริ่มต้น: ทุกเมนู) */
+export function matchNav(pathname: string, items: NavItem[] = allItems): NavItem | undefined {
+  return items
     .filter((i) => pathname === i.href || pathname.startsWith(i.href + "/"))
     .sort((a, b) => b.href.length - a.href.length)[0];
+}
+
+/** หน้ารายละเอียดเรื่อง เปิดได้จากหลายเมนู (งานรอดำเนินการ, งานของหน่วยงาน, เรื่องที่ฉันรายงาน, …) */
+const REPORT_LISTS = ["/reports", "/inbox", "/department", "/my-reports"];
+const REPORT_DETAIL = /^\/reports\/\d+(\/|$)/;
+
+/**
+ * เมนูที่ต้องไฮไลต์ของ path ปัจจุบัน (เฉพาะเมนูที่ผู้ใช้เห็น)
+ * - ตรงกับเมนูโดยตรง → เมนูนั้น
+ * - หน้ารายละเอียดเรื่อง → คงเมนูที่เปิดมาก่อนหน้า (prev) ถ้ามี ไม่งั้นใช้เมนูที่ตรงตาม path หรือเมนูแรกที่เกี่ยวกับเรื่อง
+ * - หน้าอื่นที่ไม่มีเมนู (เช่น แจ้งเตือน, โปรไฟล์) → ไม่ไฮไลต์
+ */
+export function activeNav(pathname: string, items: NavItem[], prev?: string): string | undefined {
+  const exact = items.find((i) => i.href === pathname);
+  if (exact) return exact.href;
+  if (REPORT_DETAIL.test(pathname)) {
+    // คงเมนูเดิมเฉพาะเมนูที่เป็นรายการเรื่อง (มาจากแดชบอร์ด / แจ้งเตือน → ใช้เมนูรายการเรื่องแทน)
+    if (prev && REPORT_LISTS.includes(prev) && items.some((i) => i.href === prev)) return prev;
+    return REPORT_LISTS.find((h) => items.some((i) => i.href === h));
+  }
+  return matchNav(pathname, items)?.href;
 }

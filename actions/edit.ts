@@ -1,17 +1,17 @@
 "use server";
 
-// แก้ไขข้อมูลย้อนหลังของแต่ละขั้น (ADMIN, SECRETARY) — ไม่เปลี่ยนสถานะเรื่อง
+// แก้ไขข้อมูลย้อนหลังของแต่ละขั้น (ADMIN, SECRETARY) — ไม่เปลี่ยนสถานะเรื่อง ยกเว้นแก้ผลการประเมิน (ปิดเรื่อง ↔ เข้าคณะกรรมการ)
 // ทุกการแก้บันทึกลง StatusHistory (from = to = สถานะปัจจุบัน) ว่าใครแก้ขั้นไหน ฟิลด์อะไร
 
 import { revalidatePath } from "next/cache";
 import { date, fail, int, str, type ActionResult } from "@/lib/action-result";
 import { parseAssigneeIds, setAssignees } from "@/lib/assignees";
-import { notify } from "@/lib/notify";
+import { notify, usersWithRole } from "@/lib/notify";
 import { requireRole, type CurrentUser } from "@/lib/auth";
 import { Prisma } from "@/lib/generated/prisma/client";
 import { parseMeasures } from "@/lib/measures";
 import { prisma } from "@/lib/prisma";
-import { calcScore, committeeTriggers, isScale, levelOf } from "@/lib/risk";
+import { calcScore, committeeTriggers, isScale, levelOf, TRIGGER_LABEL } from "@/lib/risk";
 import { LOOKUP_META, TEXT_FIELD, TEXT_KINDS } from "@/lib/lookups";
 import { readReportDetails, readTopic } from "@/lib/lookups-server";
 import { applyAssessmentToRegister } from "@/lib/register-history";
@@ -191,6 +191,23 @@ export async function editScreening(input: ScreeningEdit): Promise<ActionResult>
       if (input.riskId != null && !(await tx.riskRegister.findUnique({ where: { id: input.riskId } }))) {
         throw new WorkflowError("ไม่พบรายการทะเบียน");
       }
+      // หน่วยงาน / ผู้รับผิดชอบ เป็นประวัติว่าใครดำเนินการ: ล็อกตามสถานะ (ตรงกับที่ฟอร์มปิดช่องไว้)
+      const terminal = before.status === "CLOSED" || before.status === "CANCELLED";
+      if (input.departmentId !== before.departmentId) {
+        if (terminal) throw new WorkflowError("เรื่องปิดแล้ว เปลี่ยนหน่วยงานไม่ได้");
+        if (before.status !== "IN_PROGRESS") throw new WorkflowError("เปลี่ยนหน่วยงานได้เฉพาะช่วงหน่วยงานดำเนินการ");
+        if (await tx.actionReport.count({ where: { reportId: before.id } })) {
+          throw new WorkflowError("หน่วยงานบันทึกผลการแก้ไขแล้ว เปลี่ยนหน่วยงานไม่ได้");
+        }
+      }
+      const currentAssignees = (await tx.reportAssignee.findMany({ where: { reportId: before.id }, select: { userId: true } })).map((a) => a.userId);
+      const nextAssignees = parseAssigneeIds(input.assigneeIds);
+      const sameAssignees =
+        input.departmentId === before.departmentId &&
+        currentAssignees.length === nextAssignees.length &&
+        currentAssignees.every((id) => nextAssignees.includes(id));
+      if (terminal && !sameAssignees) throw new WorkflowError("เรื่องปิดแล้ว เปลี่ยนผู้รับผิดชอบไม่ได้");
+
       const initial = before.assessments[0];
       const triggers = committeeTriggers({ score, likelihood: input.likelihood, impact: input.impact, recurrenceCount: initial?.recurrenceCount ?? 1 }, settings);
 
@@ -240,11 +257,14 @@ export async function editScreening(input: ScreeningEdit): Promise<ActionResult>
       if (scoreChanged) fields.push(`ประเมินเบื้องต้น ${input.likelihood}×${input.impact}=${score}`);
 
       // ผู้รับผิดชอบรายบุคคล (ไม่มีหน่วยงาน = ล้างรายชื่อ)
-      const assigned = await setAssignees(tx, before.id, input.departmentId, parseAssigneeIds(input.assigneeIds), user.id);
-      if (assigned.added.length || assigned.removed.length) {
-        fields.push(`ผู้รับผิดชอบ: ${assigned.names.length ? assigned.names.join(", ") : "ไม่ระบุ"}`);
+      // รายชื่อเดิมไม่เปลี่ยน: ไม่ตรวจซ้ำ — ผู้รับผิดชอบเดิมอาจย้ายหน่วยงานไปแล้ว (เก็บไว้เป็นประวัติ) ซึ่ง setAssignees จะไม่ยอมรับ
+      if (!sameAssignees) {
+        const assigned = await setAssignees(tx, before.id, input.departmentId, nextAssignees, user.id);
+        if (assigned.added.length || assigned.removed.length) {
+          fields.push(`ผู้รับผิดชอบ: ${assigned.names.length ? assigned.names.join(", ") : "ไม่ระบุ"}`);
+        }
+        await notify(tx, assigned.added, `คุณได้รับมอบหมายให้รับผิดชอบ ${before.code}: ${before.title}`, before.id, user.id);
       }
-      await notify(tx, assigned.added, `คุณได้รับมอบหมายให้รับผิดชอบ ${before.code}: ${before.title}`, before.id, user.id);
       await logEdit(tx, before.id, user, "คัดกรอง", fields);
     });
   } catch (e) {
@@ -340,30 +360,123 @@ export async function editAction(fd: FormData): Promise<ActionResult> {
 
 /* ---------------- ขั้นประเมิน ---------------- */
 
-/** แก้คะแนนประเมินหลังแก้ไขรอบล่าสุด (คงคำตัดสินเข้า / ไม่เข้าคณะกรรมการเดิม) */
-export async function editResidual(input: { reportId: number; likelihood: number; impact: number }): Promise<ActionResult> {
+export type ResidualEdit = {
+  reportId: number;
+  likelihood: number;
+  impact: number;
+  /** ผลการประเมิน: true = เข้าคณะกรรมการ, false = ปิดเรื่อง (เปลี่ยนได้ถ้ายังไม่มีมติกรรมการ) */
+  toCommittee: boolean;
+  /** เหตุผลเมื่อเลือกต่างจากที่ระบบเสนอ */
+  reason?: string;
+  /** สรุปผลเมื่อเปลี่ยนเป็นปิดเรื่อง */
+  closingSummary?: string;
+};
+
+/**
+ * แก้การประเมินหลังแก้ไขรอบล่าสุด: คะแนน + ผลการประเมิน (เข้า / ไม่เข้าคณะกรรมการ)
+ * - ปิดเรื่อง → เข้าคณะกรรมการ: เรื่องต้องปิดแบบไม่เข้ากรรมการ (CLOSED) → กลับเป็นรอคณะกรรมการ
+ * - เข้าคณะกรรมการ → ปิดเรื่อง: เรื่องต้องยังรอคณะกรรมการและยังไม่มีมติ → ปิดเรื่อง + ถอดออกจากวาระ
+ */
+export async function editResidual(input: ResidualEdit): Promise<ActionResult> {
   const user = await editor();
   const { likelihood, impact } = input;
   if (!isScale(likelihood) || !isScale(impact)) return fail("กรุณาประเมินโอกาสเกิดและผลกระทบ (1–5)");
+  const toCommittee = input.toCommittee === true;
+  const reason = input.reason?.trim().slice(0, 5000) || null;
+  const closingSummary = input.closingSummary?.trim().slice(0, 5000) ?? "";
   const settings = await getRiskSettings();
   const score = calcScore(likelihood, impact);
   try {
     await prisma.$transaction(async (tx) => {
       const residual = await tx.riskAssessment.findFirst({ where: { reportId: input.reportId, stage: "RESIDUAL" }, orderBy: { round: "desc" } });
       if (!residual) throw new WorkflowError("ยังไม่มีผลการประเมินให้แก้");
-      if (residual.likelihood === likelihood && residual.impact === impact) return;
+      const report = await tx.riskReport.findUniqueOrThrow({
+        where: { id: input.reportId },
+        select: { id: true, code: true, title: true, status: true, riskId: true, reporterId: true, closingSummary: true, _count: { select: { decisions: true } } },
+      });
       const action = await tx.actionReport.findFirst({ where: { reportId: input.reportId, round: residual.round } });
       const triggers = committeeTriggers(
         { score, likelihood, impact, recurrenceCount: residual.recurrenceCount, outcome: action?.outcome },
         settings,
       );
+      const suggested = triggers.length > 0;
+      const switching = toCommittee !== residual.needsCommittee;
+      if (toCommittee !== suggested && !reason) {
+        throw new WorkflowError(
+          suggested
+            ? `ระบบเสนอให้เข้าคณะกรรมการ (${triggers.map((t) => TRIGGER_LABEL[t]).join(", ")}) ถ้าจะปิดเรื่องต้องระบุเหตุผล`
+            : "ระบบเสนอไม่เข้าคณะกรรมการ ถ้าจะส่งเข้าต้องระบุเหตุผล",
+        );
+      }
+      if (switching) {
+        if (report._count.decisions > 0) throw new WorkflowError("เรื่องนี้มีมติคณะกรรมการแล้ว เปลี่ยนผลการประเมินไม่ได้");
+        if (toCommittee && report.status !== "CLOSED") throw new WorkflowError("สถานะของเรื่องเปลี่ยนไปแล้ว กรุณาโหลดหน้าใหม่");
+        if (!toCommittee && report.status !== "COMMITTEE_REVIEW") throw new WorkflowError("สถานะของเรื่องเปลี่ยนไปแล้ว กรุณาโหลดหน้าใหม่");
+        if (!toCommittee && !closingSummary) throw new WorkflowError("กรุณาสรุปผลการดำเนินการเพื่อปิดเรื่อง");
+      }
+
+      const scoreChanged = residual.likelihood !== likelihood || residual.impact !== impact;
+      const reasonChanged = (residual.decisionReason ?? null) !== reason;
+      if (!scoreChanged && !switching && !reasonChanged) return;
+
       await tx.riskAssessment.update({
         where: { id: residual.id },
-        data: { likelihood, impact, score, level: levelOf(score), triggers, systemSuggested: triggers.length > 0 },
+        data: {
+          likelihood,
+          impact,
+          score,
+          level: levelOf(score),
+          triggers,
+          systemSuggested: suggested,
+          needsCommittee: toCommittee,
+          decisionReason: toCommittee !== suggested ? reason : null,
+        },
       });
-      await logEdit(tx, input.reportId, user, "ประเมิน", [`ประเมินหลังแก้ไข ${likelihood}×${impact}=${score}`]);
+
+      const fields = [
+        scoreChanged ? `ประเมินหลังแก้ไข ${likelihood}×${impact}=${score}` : null,
+        !switching && reasonChanged ? "เหตุผล" : null,
+      ].filter((x): x is string => !!x);
+
+      if (switching) {
+        const from = report.status;
+        const to = toCommittee ? "COMMITTEE_REVIEW" : "CLOSED";
+        const updated = await tx.riskReport.updateMany({
+          where: { id: report.id, status: from },
+          data: toCommittee ? { status: to, closedAt: null, closingSummary: null } : { status: to, closedAt: new Date(), closingSummary },
+        });
+        if (updated.count !== 1) throw new WorkflowError("เรื่องนี้ถูกดำเนินการไปแล้ว กรุณาโหลดหน้าใหม่");
+        // ปิดเรื่องแล้ว: ถอดออกจากวาระที่ยังไม่มีมติ
+        if (!toCommittee) await tx.agendaItem.deleteMany({ where: { reportId: report.id } });
+        await tx.statusHistory.create({
+          data: {
+            reportId: report.id,
+            from,
+            to,
+            actorId: user.id,
+            note: [
+              `แก้ไขผลการประเมิน: ${toCommittee ? "ปิดเรื่อง → เข้าคณะกรรมการ" : "เข้าคณะกรรมการ → ปิดเรื่อง"}`,
+              ...fields,
+              reason ? `เหตุผล: ${reason}` : null,
+              toCommittee && report.closingSummary ? `สรุปผลเดิม: ${report.closingSummary}` : null,
+              !toCommittee ? closingSummary : null,
+            ]
+              .filter(Boolean)
+              .join(" · "),
+          },
+        });
+        if (toCommittee) {
+          const committee = await usersWithRole(tx, "COMMITTEE");
+          await notify(tx, committee, `เรื่องรอเข้าที่ประชุม ${report.code}: ${report.title}`, report.id, user.id);
+        } else {
+          await notify(tx, [report.reporterId], `ปิดเรื่อง ${report.code} แล้ว`, report.id, user.id);
+        }
+      } else {
+        await logEdit(tx, input.reportId, user, "ประเมิน", fields);
+      }
+
+      if (!scoreChanged) return;
       // ทะเบียน: ปรับตามเฉพาะเมื่อยังไม่มีเหตุการณ์ทะเบียนที่ใหม่กว่าการประเมินนี้
-      const report = await tx.riskReport.findUniqueOrThrow({ where: { id: input.reportId }, select: { id: true, code: true, riskId: true } });
       await applyAssessmentToRegister(tx, {
         riskId: report.riskId,
         reportId: report.id,

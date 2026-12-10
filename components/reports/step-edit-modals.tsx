@@ -2,8 +2,8 @@
 
 // หน้าต่างแก้ไขข้อมูลย้อนหลังของแต่ละขั้น (ADMIN, SECRETARY) — ทุกการแก้บันทึกลงประวัติ
 
-import { Button, Checkbox, Col, DatePicker, Form, Input, Modal, Radio, Row, Select, Switch, Upload } from "antd";
-import type { UploadFile } from "antd";
+import { Alert, Button, Checkbox, Col, DatePicker, Form, Input, Modal, Radio, Row, Select, Switch, Upload } from "antd";
+import type { FormInstance, UploadFile } from "antd";
 import dayjs, { type Dayjs } from "dayjs";
 import { Pencil } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -19,6 +19,7 @@ import { UnresolvedReasonField } from "@/components/reports/unresolved-reason";
 import { parseMeasures, type Measure } from "@/lib/measures";
 import { appendDetails, type LookupOptions, type ReportDetailValues, type TextField } from "@/lib/lookups";
 import type { RegisterRow } from "@/lib/queries";
+import { committeeTriggers, TRIGGER_LABEL, type RiskSettings } from "@/lib/risk";
 import AssigneeSelect, { type DepartmentOption } from "@/components/reports/assignee-select";
 
 type FileItem = { id: number; fileName: string };
@@ -256,6 +257,9 @@ export function EditScreening({
   register,
   departments,
   assessmentOnly = false,
+  lockDepartment,
+  lockAssignees,
+  currentAssignees = [],
 }: {
   reportId: number;
   initial: {
@@ -271,6 +275,12 @@ export function EditScreening({
   departments: DepartmentOption[];
   /** เรื่องส่งต่อภายนอก: แก้เฉพาะทะเบียน + ประเมินเบื้องต้น (ไม่มีหน่วยงานภายใน/กำหนดเสร็จ) */
   assessmentOnly?: boolean;
+  /** เหตุที่เปลี่ยนหน่วยงานไม่ได้ (null = เปลี่ยนได้) */
+  lockDepartment?: string | null;
+  /** เหตุที่เปลี่ยนผู้รับผิดชอบไม่ได้ (null = เปลี่ยนได้) */
+  lockAssignees?: string | null;
+  /** ผู้รับผิดชอบเดิม (id + ชื่อ) ใช้แสดงชื่อคนที่ย้ายหน่วยงานไปแล้ว */
+  currentAssignees?: { id: number; name: string }[];
 }) {
   return (
     <EditModal<ScreenV>
@@ -300,15 +310,25 @@ export function EditScreening({
                 screeningNote: initial.screeningNote ?? undefined,
               }
             : {
-                departmentId: v.departmentId ?? null,
-                assigneeIds: v.assigneeIds ?? [],
+                departmentId: lockDepartment ? initial.departmentId : (v.departmentId ?? null),
+                assigneeIds: lockAssignees ? initial.assigneeIds : (v.assigneeIds ?? []),
                 dueDate: v.dueDate ? v.dueDate.endOf("day").toISOString() : null,
                 screeningNote: v.screeningNote,
               }),
         })
       }
     >
-      {(form) => <ScreeningFields form={form} register={register} departments={departments} assessmentOnly={assessmentOnly} />}
+      {(form) => (
+        <ScreeningFields
+          form={form}
+          register={register}
+          departments={departments}
+          assessmentOnly={assessmentOnly}
+          lockDepartment={lockDepartment ?? null}
+          lockAssignees={lockAssignees ?? null}
+          currentAssignees={currentAssignees}
+        />
+      )}
     </EditModal>
   );
 }
@@ -318,11 +338,17 @@ function ScreeningFields({
   register,
   departments,
   assessmentOnly,
+  lockDepartment,
+  lockAssignees,
+  currentAssignees,
 }: {
   form: ReturnType<typeof Form.useForm<ScreenV>>[0];
   register: RegisterRow[];
   departments: DepartmentOption[];
   assessmentOnly: boolean;
+  lockDepartment: string | null;
+  lockAssignees: string | null;
+  currentAssignees: { id: number; name: string }[];
 }) {
   const l = Form.useWatch("likelihood", form);
   const i = Form.useWatch("impact", form);
@@ -356,8 +382,9 @@ function ScreeningFields({
         <>
           <Row gutter={16}>
             <Col xs={24} md={14}>
-              <Form.Item name="departmentId" label="หน่วยงาน">
+              <Form.Item name="departmentId" label="หน่วยงาน" extra={lockDepartment ?? undefined}>
                 <Select
+                  disabled={!!lockDepartment}
                   allowClear
                   showSearch={{ optionFilterProp: "label" }}
                   options={departments.map((d) => ({ value: d.id, label: d.name }))}
@@ -370,7 +397,7 @@ function ScreeningFields({
               </Form.Item>
             </Col>
           </Row>
-          <AssigneeSelect departments={departments} />
+          <AssigneeSelect departments={departments} locked={lockAssignees} current={currentAssignees} />
           <Form.Item name="screeningNote" label="หมายเหตุคัดกรอง">
             <Input.TextArea rows={2} maxLength={5000} />
           </Form.Item>
@@ -515,14 +542,64 @@ export function EditAction({
 
 /* ---------------- ประเมิน ---------------- */
 
-export function EditResidual({ reportId, initial }: { reportId: number; initial: { likelihood: number; impact: number } }) {
+type ResidualValues = { likelihood: number; impact: number; toCommittee: boolean; reason?: string; closingSummary?: string };
+
+export function EditResidual({
+  reportId,
+  initial,
+  outcome,
+  recurrenceCount,
+  settings,
+  canSwitch,
+}: {
+  reportId: number;
+  initial: ResidualValues;
+  /** ผลการแก้ไขของหน่วยงานรอบนั้น (ใช้คำนวณเกณฑ์) */
+  outcome?: "RESOLVED" | "UNRESOLVED" | null;
+  recurrenceCount: number;
+  settings: RiskSettings;
+  /** เปลี่ยนผลการประเมินได้ไหม (null = ได้, ข้อความ = เหตุที่เปลี่ยนไม่ได้) */
+  canSwitch: string | null;
+}) {
   return (
-    <EditModal<{ likelihood: number; impact: number }>
+    <EditModal<ResidualValues>
       title="แก้ไขการประเมินหลังแก้ไข"
       initialValues={initial}
-      onSubmit={(v) => editResidual({ reportId, likelihood: v.likelihood, impact: v.impact })}
+      onSubmit={(v) => editResidual({ reportId, ...v, toCommittee: !!v.toCommittee })}
     >
-      <p className="mt-0 text-xs text-ink-muted">แก้คะแนนอย่างเดียว ไม่เปลี่ยนสถานะเรื่องหรือคำตัดสินว่าเข้า/ไม่เข้าคณะกรรมการที่บันทึกไว้แล้ว</p>
+      {(form) => (
+        <ResidualFields form={form} initial={initial} outcome={outcome} recurrenceCount={recurrenceCount} settings={settings} canSwitch={canSwitch} />
+      )}
+    </EditModal>
+  );
+}
+
+function ResidualFields({
+  form,
+  initial,
+  outcome,
+  recurrenceCount,
+  settings,
+  canSwitch,
+}: {
+  form: FormInstance<ResidualValues>;
+  initial: ResidualValues;
+  outcome?: "RESOLVED" | "UNRESOLVED" | null;
+  recurrenceCount: number;
+  settings: RiskSettings;
+  canSwitch: string | null;
+}) {
+  const likelihood = Form.useWatch("likelihood", form);
+  const impact = Form.useWatch("impact", form);
+  const toCommittee = Form.useWatch("toCommittee", form);
+  const score = likelihood && impact ? likelihood * impact : null;
+  const triggers = score != null ? committeeTriggers({ score, likelihood, impact, recurrenceCount, outcome }, settings) : [];
+  const suggested = score != null ? triggers.length > 0 : undefined;
+  const overridden = suggested !== undefined && toCommittee !== undefined && toCommittee !== suggested;
+  const switching = toCommittee !== undefined && toCommittee !== initial.toCommittee;
+
+  return (
+    <>
       <Row gutter={16}>
         <Col xs={24} md={12}>
           <Form.Item name="likelihood" label="โอกาสเกิด (หลังแก้ไข)" rules={[{ required: true }]}>
@@ -535,7 +612,52 @@ export function EditResidual({ reportId, initial }: { reportId: number; initial:
           </Form.Item>
         </Col>
       </Row>
-    </EditModal>
+      {score != null && (
+        <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+          คะแนน {likelihood} × {impact} = <RiskBadge score={score} />
+        </div>
+      )}
+      {suggested !== undefined && (
+        <Alert
+          type={suggested ? "warning" : "success"}
+          showIcon
+          className="mb-3!"
+          title={suggested ? `ระบบเสนอ: เข้าคณะกรรมการ (${triggers.map((t) => TRIGGER_LABEL[t]).join(", ")})` : "ระบบเสนอ: ปิดเรื่องได้ (ไม่เข้าเกณฑ์ข้อใด)"}
+        />
+      )}
+      <Form.Item
+        name="toCommittee"
+        label="ผลการประเมิน"
+        rules={[{ required: true, message: "กรุณาเลือก" }]}
+        extra={canSwitch ?? "เปลี่ยนผลแล้วสถานะเรื่องจะเปลี่ยนตาม และบันทึกในประวัติ"}
+      >
+        <Radio.Group disabled={canSwitch != null}>
+          <Radio value={false}>ปิดเรื่อง (ไม่เข้าคณะกรรมการ)</Radio>
+          <Radio value={true}>นำเข้าที่ประชุมคณะกรรมการ</Radio>
+        </Radio.Group>
+      </Form.Item>
+      {overridden && (
+        <Form.Item name="reason" label="เหตุผลที่เลือกต่างจากที่ระบบเสนอ" rules={[{ required: true, message: "กรุณาระบุเหตุผล" }]}>
+          <Input.TextArea rows={2} maxLength={5000} />
+        </Form.Item>
+      )}
+      {switching && toCommittee === true && (
+        <Alert
+          type="info"
+          showIcon
+          className="mb-3!"
+          title="เรื่องจะกลับเป็น “รอคณะกรรมการ” แจ้งกรรมการ และล้างสรุปผลตอนปิดเรื่อง (สรุปเดิมเก็บไว้ในประวัติ)"
+        />
+      )}
+      {switching && toCommittee === false && (
+        <>
+          <Alert type="info" showIcon className="mb-3!" title="เรื่องจะถูกปิดและถอดออกจากวาระการประชุมที่จัดไว้ แจ้งผู้รายงาน" />
+          <Form.Item name="closingSummary" label="สรุปผลการดำเนินการ" rules={[{ required: true, message: "กรุณาสรุปผล" }]}>
+            <Input.TextArea rows={2} maxLength={5000} />
+          </Form.Item>
+        </>
+      )}
+    </>
   );
 }
 

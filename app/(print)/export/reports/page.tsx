@@ -13,13 +13,17 @@ export const metadata: Metadata = { title: "รายงานความเส
 export default async function PrintReportsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const user = await getCurrentUser();
   if (!canExport(user)) redirect("/dashboard");
-  const filters = parseExportFilters(await searchParams);
+  const sp = await searchParams;
+  const filters = parseExportFilters(sp);
+  const qs = new URLSearchParams(
+    Object.entries(sp).flatMap(([k, v]) => (typeof v === "string" && ["status", "q", "urgent", "from", "to"].includes(k) ? [[k, v]] : [])),
+  ).toString();
   const { rows, registerRows } = await getExportData(user, filters);
   const byStatus = rows.reduce<Record<string, number>>((m, r) => ((m[r.status] = (m[r.status] ?? 0) + 1), m), {});
 
   return (
-    <div className="print-page mx-auto max-w-[1100px] p-8 text-[13px] text-ink">
-      <PrintToolbar />
+    <div className="print-page print-landscape mx-auto max-w-[1100px] p-8 text-[12.5px] text-ink">
+      <PrintToolbar pdfHref={`/api/export/reports/pdf${qs ? `?${qs}` : ""}`} />
       <header className="mb-5 flex items-center gap-4 border-b-2 border-primary pb-4">
         <Image src="/logo.png" alt="" width={56} height={56} />
         <div className="flex-1">

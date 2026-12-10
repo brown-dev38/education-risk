@@ -1,6 +1,6 @@
 import "server-only";
 import type { Prisma } from "@/lib/generated/prisma/client";
-import { canSeeReporter, departmentTasksWhere, isDepartmentMember, reportScope, seesAllReports } from "@/lib/access";
+import { canSeeReporter, departmentTasksWhere, involvedWhere, isDepartmentMember, isInvolved, reportScope, seesAllReports } from "@/lib/access";
 import type { CurrentUser } from "@/lib/auth";
 import { getLookupOptions } from "@/lib/lookups-server";
 import { prisma } from "@/lib/prisma";
@@ -143,9 +143,9 @@ export async function listDepartmentHistory(user: CurrentUser, opts: { mine?: bo
   const rows = await prisma.riskReport.findMany({
     where: {
       AND: [
-        departmentTasksWhere(user.departmentId),
-        { status: { not: "IN_PROGRESS" } },
-        opts.mine ? { assignees: { some: { userId: user.id } } } : {},
+        // เฉพาะของฉัน: งานที่ตนเคยรับผิดชอบ / บันทึกผล จากทุกหน่วยงาน (รวมหน่วยงานเดิมก่อนย้าย)
+        opts.mine ? involvedWhere(user.id) : departmentTasksWhere(user.departmentId),
+        { status: { notIn: ["IN_PROGRESS", "SUBMITTED"] } },
       ],
     },
     select: {
@@ -229,9 +229,10 @@ export async function getReportDetail(user: CurrentUser, id: number) {
   });
   if (!report) return null;
 
-  // สมาชิกหน่วยงานที่รับผิดชอบ (ไม่ใช่ staff): เห็นรายละเอียดเหตุการณ์ คำสั่งคัดกรอง ผู้รับผิดชอบ ผลแก้ไขทุกรอบ
+  // สมาชิกหน่วยงานที่รับผิดชอบ หรือผู้ที่เคยรับผิดชอบ / บันทึกผล (ย้ายหน่วยงานแล้ว อ่านอย่างเดียว) — ไม่ใช่ staff:
+  // เห็นรายละเอียดเหตุการณ์ คำสั่งคัดกรอง ผู้รับผิดชอบ ผลแก้ไขทุกรอบ
   // ไม่เห็นผลประเมิน มติ/วาระกรรมการ และทะเบียน · ผู้รายงานเรื่องไม่ระบุตัวตนถูกปิดตามด้านล่าง
-  if (!seesAllReports(user) && isDepartmentMember(user, report)) {
+  if (!seesAllReports(user) && (isDepartmentMember(user, report) || isInvolved(user, report))) {
     const HIDDEN = "ผู้รายงาน (ไม่เปิดเผย)";
     const hide = !canSeeReporter(user, report);
     const isReporter = (id: number) => hide && id === report.reporterId;

@@ -56,5 +56,5 @@ export default async function RiskDetailPage({ params }: PageProps<"/risk-regist
     report: h.report ? { id: h.report.id, code: h.report.code, visible: seesAll || isDepartmentMember(user, h.report) } : null,
   }));
 
-  return <RegisterDetailView row={row} reports={reports} history={history} settings={settings} canEdit={canEdit} {...options} />;
+  return <RegisterDetailView row={row} reports={reports} history={history} settings={settings} canEdit={canEdit} canDelete={hasRole(user, "ADMIN")} {...options} />;
 }

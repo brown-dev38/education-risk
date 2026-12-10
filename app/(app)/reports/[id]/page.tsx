@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import ReportDetailView from "@/components/reports/report-detail-view";
-import { isDepartmentMember, seesAllReports } from "@/lib/access";
+import { isDepartmentMember, isInvolved, seesAllReports } from "@/lib/access";
 import { getCurrentUser, hasRole } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { getFormOptions, getReportDetail, listRegister, listSimilarReports } from "@/lib/queries";
@@ -47,6 +47,8 @@ export default async function ReportPage({ params }: PageProps<"/reports/[id]">)
         roles: user.roles,
         staff: seesAllReports(user),
         department: !seesAllReports(user) && isDepartmentMember(user, report),
+        // เคยรับผิดชอบ / บันทึกผล แต่ไม่ได้อยู่หน่วยงานนี้แล้ว: ดูงานของหน่วยงานได้อย่างเดียว
+        involved: !seesAllReports(user) && !isDepartmentMember(user, report) && isInvolved(user, report),
       }}
       register={register}
       categories={options.categories}

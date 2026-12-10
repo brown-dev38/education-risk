@@ -10,7 +10,7 @@ import { signOut } from "next-auth/react";
 import { useMemo, useState } from "react";
 import NotificationBell, { type BellItem } from "@/components/notification-bell";
 import { ROLE_META, SIDER_COOKIE } from "@/lib/constants";
-import { matchNav, navFor, type NavItem } from "@/lib/navigation";
+import { activeNav, navFor, type NavItem } from "@/lib/navigation";
 import type { Role } from "@/lib/workflow";
 
 const { Header, Sider, Content, Footer } = Layout;
@@ -51,13 +51,20 @@ export default function AppShell({
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
-  const current = matchNav(pathname);
   const [collapsed, setCollapsed] = useState(initialCollapsed);
 
   const groups = useMemo(
     () => navFor({ roles: user.roles, hasDepartment: user.hasDepartment }),
     [user.roles, user.hasDepartment],
   );
+  const visibleItems = useMemo(() => groups.flatMap((g) => g.items), [groups]);
+
+  // เมนูที่ไฮไลต์: คำนวณใหม่เมื่อ path เปลี่ยน โดยจำเมนูก่อนหน้าไว้ (เข้าหน้ารายละเอียดเรื่องจากเมนูไหน ไฮไลต์เมนูนั้นค้างไว้)
+  const [active, setActive] = useState(() => ({ path: pathname, href: activeNav(pathname, visibleItems) }));
+  if (active.path !== pathname) {
+    setActive({ path: pathname, href: activeNav(pathname, visibleItems, active.href) });
+  }
+  const current = visibleItems.find((i) => i.href === active.href);
 
   // ขยาย: แสดงชื่อกลุ่ม / ย่อ: เหลือไอคอนคั่นด้วยเส้น
   const menuItems: MenuProps["items"] = useMemo(
@@ -123,7 +130,7 @@ export default function AppShell({
         trigger={null}
         breakpoint="lg"
         onBreakpoint={(broken) => broken && setCollapsed(true)}
-        className="app-sider sticky! top-0 h-dvh! overflow-y-auto"
+        className="app-sider sticky! top-0 h-dvh! overflow-hidden"
       >
         <div className="flex h-full flex-col">
           <Link
@@ -141,16 +148,19 @@ export default function AppShell({
             )}
           </Link>
 
-          <Menu
-            theme="dark"
-            mode="inline"
-            items={menuItems}
-            selectedKeys={current ? [current.href] : []}
-            className="mt-2 flex-1 border-none!"
-          />
+          {/* เลื่อนเฉพาะรายการเมนู โลโก้และกล่องเหตุเร่งด่วนอยู่กับที่ */}
+          <div className="app-sider-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain">
+            <Menu
+              theme="dark"
+              mode="inline"
+              items={menuItems}
+              selectedKeys={current ? [current.href] : []}
+              className="mt-2 border-none!"
+            />
+          </div>
 
           {/* หมายเหตุจาก flowchart: เหตุเร่งด่วน */}
-          <div className="p-3">
+          <div className="shrink-0 border-t border-white/10 p-3">
             {collapsed ? (
               <Tooltip placement="right" title="เหตุเร่งด่วน: ช่วยเหลือและแจ้งผู้รับผิดชอบทันที">
                 <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl bg-white/8 text-badge">

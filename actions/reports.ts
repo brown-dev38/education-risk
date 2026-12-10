@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { fail, int, str, date, type ActionResult } from "@/lib/action-result";
 import { parseAssigneeIds, setAssignees } from "@/lib/assignees";
 import { logRegister } from "@/lib/register-history";
+import { audit } from "@/lib/audit";
 import { getCurrentUser, requireRole } from "@/lib/auth";
 import { buddhistYear, nextCode } from "@/lib/codes";
 import { notify, notifyDepartment, usersWithRole } from "@/lib/notify";
@@ -629,6 +630,12 @@ export async function deleteReport(reportId: number, confirmCode: string): Promi
   // ไฟล์ลบหลังข้อมูลในฐานข้อมูลลบสำเร็จแล้วเท่านั้น
   await removeFiles(report.attachments.map((a) => a.storageKey));
   console.info(`[deleteReport] ${report.code} "${report.title}" ลบโดยผู้ใช้ #${user.id}`);
+  await audit({
+    action: "report.delete",
+    actor: user,
+    target: { type: "report", id: report.id, label: `${report.code} ${report.title}` },
+    summary: `ลบเรื่อง ${report.code} ถาวร (ไฟล์แนบ ${report.attachments.length} ไฟล์)`,
+  });
   revalidatePath("/", "layout");
   return { ok: true };
 }

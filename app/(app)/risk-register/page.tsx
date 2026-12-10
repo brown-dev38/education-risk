@@ -14,5 +14,5 @@ export default async function RiskRegisterPage() {
     listRegister(),
     canEdit ? getFormOptions() : { categories: [], departments: [] },
   ]);
-  return <RegisterView rows={rows} settings={settings} canEdit={canEdit} {...options} />;
+  return <RegisterView rows={rows} settings={settings} canEdit={canEdit} canDelete={hasRole(user, "ADMIN")} {...options} />;
 }

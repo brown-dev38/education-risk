@@ -7,10 +7,16 @@ import {
   DEFAULT_RISK_SETTINGS,
   DEFAULT_SCALES,
   isOutsideRecurrenceWindow,
+  isScale,
   levelOf,
   parseScale,
+  recurrenceCutoff,
+  SCALE_LIMITS,
+  SETTING_KEYS,
+  SETTING_LIMITS,
   suggestLikelihood,
-} from "../lib/risk";
+  TRIGGER_LABEL,
+} from "../../lib/risk";
 
 describe("calcScore / levelOf", () => {
   it("คูณโอกาสเกิด × ผลกระทบ", () => {
@@ -164,5 +170,40 @@ describe("parseScale (คำอธิบายระดับ 1–5 ที่ต
   it("ค่าตั้งต้นมีครบ 5 ระดับทั้งสองแบบ", () => {
     assert.equal(parseScale(DEFAULT_SCALES.likelihood)?.length, 5);
     assert.equal(parseScale(DEFAULT_SCALES.impact)?.length, 5);
+  });
+});
+
+describe("isScale / recurrenceCutoff / ค่าคงที่", () => {
+  it("isScale รับเฉพาะจำนวนเต็ม 1–5", () => {
+    for (const n of [1, 2, 3, 4, 5]) assert.equal(isScale(n), true);
+    for (const v of [0, 6, 2.5, "3", null, undefined, NaN]) assert.equal(isScale(v), false);
+  });
+  it("recurrenceCutoff = asOf − windowDays และสอดคล้องกับ isOutsideRecurrenceWindow", () => {
+    const asOf = new Date("2026-12-10T00:00:00Z");
+    const cut = recurrenceCutoff(asOf, 90);
+    assert.equal(cut.toISOString(), "2026-09-11T00:00:00.000Z");
+    assert.equal(isOutsideRecurrenceWindow(cut, asOf, 90), false);
+    assert.equal(isOutsideRecurrenceWindow(new Date(cut.getTime() - 1), asOf, 90), true);
+  });
+  it("suggestLikelihood ปฏิเสธ windowDays ≤ 0", () => {
+    assert.throws(() => suggestLikelihood(1, 0), RangeError);
+    assert.throws(() => suggestLikelihood(1, -5), RangeError);
+  });
+  it("ค่าตั้งต้นอยู่ในขอบเขตที่ตั้งได้ และทุกเกณฑ์มี key ใน Setting", () => {
+    for (const k of Object.keys(DEFAULT_RISK_SETTINGS) as (keyof typeof DEFAULT_RISK_SETTINGS)[]) {
+      const lim = SETTING_LIMITS[k];
+      assert.ok(lim.min <= DEFAULT_RISK_SETTINGS[k] && DEFAULT_RISK_SETTINGS[k] <= lim.max, k);
+      assert.ok(SETTING_KEYS[k], k);
+    }
+  });
+  it("ทุกเกณฑ์เข้าคณะกรรมการมีป้ายภาษาไทย", () => {
+    assert.deepEqual(Object.keys(TRIGGER_LABEL).sort(), ["IMPACT", "LIKELIHOOD", "RECURRENCE", "SCORE", "UNRESOLVED"]);
+  });
+  it("parseScale ตัดสิทธิ์ hint ยาวเกิน และรายการที่ไม่ใช่ object", () => {
+    const ok = DEFAULT_SCALES.impact.map(({ label, hint }) => ({ label, hint }));
+    assert.equal(parseScale(ok.map((r, i) => (i === 2 ? { ...r, hint: "x".repeat(SCALE_LIMITS.hint + 1) } : r))), null);
+    assert.equal(parseScale(ok.map((r, i) => (i === 0 ? null : r))), null);
+    assert.equal(parseScale("not array"), null);
+    assert.deepEqual(parseScale(ok.map((r) => ({ label: r.label })))?.[0].hint, "");
   });
 });

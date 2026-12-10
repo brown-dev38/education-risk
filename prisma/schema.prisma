@@ -73,6 +73,7 @@ model User {
   assignedReports   ReportAssignee[]      @relation("Assignee")
   registerEvents    RiskRegisterHistory[]
   assignmentsMade   ReportAssignee[]      @relation("Assigner")
+  auditLogs         AuditLog[]
 }
 
 model UserRole {
@@ -460,4 +461,29 @@ model RiskRegisterHistory {
   createdAt  DateTime      @default(now())
 
   @@index([riskId, createdAt])
+}
+
+/// บันทึกการใช้งานระบบ (audit log) — append-only ไม่มีหน้าแก้/ลบ ADMIN ดูได้ที่ /admin/audit
+/// เก็บเหตุการณ์ที่ไม่มีในประวัติของเรื่อง: เข้าสู่ระบบ ผู้ใช้ ตั้งค่า ข้อมูลพื้นฐาน ทะเบียน การลบ และการส่งออกข้อมูล
+model AuditLog {
+  id          Int      @id @default(autoincrement())
+  /// ผู้กระทำ (null = ไม่ทราบตัว เช่น เข้าสู่ระบบไม่สำเร็จ หรือบัญชีถูกลบภายหลัง)
+  actorId     Int?
+  actor       User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  /// ชื่อผู้กระทำตอนบันทึก (คงไว้แม้ลบบัญชี) หรืออีเมลที่ใช้พยายามเข้าสู่ระบบ
+  actorName   String?
+  /// รหัสเหตุการณ์ เช่น auth.login, user.update, risk.delete (คำอธิบายใน lib/audit-actions.ts)
+  action      String   @db.VarChar(64)
+  targetType  String?  @db.VarChar(32)
+  targetId    Int?
+  targetLabel String?
+  summary     String   @db.Text
+  /// รายละเอียดเพิ่มเติม เช่น ค่าก่อน/หลังที่เปลี่ยน { field: [before, after] }
+  detail      Json?
+  ip          String?  @db.VarChar(64)
+  createdAt   DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([action, createdAt])
+  @@index([actorId, createdAt])
 }

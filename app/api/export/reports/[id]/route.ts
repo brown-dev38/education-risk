@@ -1,4 +1,5 @@
 import { canExport } from "@/lib/access";
+import { audit } from "@/lib/audit";
 import { getApiUser } from "@/lib/auth";
 import { getReportDetail } from "@/lib/queries";
 import { reportSections, sectionsToCsv } from "@/lib/report-export";
@@ -14,6 +15,7 @@ export async function GET(_req: Request, ctx: RouteContext<"/api/export/reports/
   if (!Number.isInteger(id)) return new Response("Not found", { status: 404 });
   const [report, scales] = await Promise.all([getReportDetail(user, id), getRiskScales()]);
   if (!report) return new Response("Not found", { status: 404 });
+  await audit({ action: "export.report_csv", actor: user, target: { type: "report", id, label: report.code }, summary: `ส่งออก CSV เรื่อง ${report.code}` });
 
   return new Response(sectionsToCsv(reportSections(report, scales)), {
     headers: {

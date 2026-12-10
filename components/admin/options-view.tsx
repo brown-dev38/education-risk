@@ -10,6 +10,7 @@ import { deleteOption, deleteTopic, moveOption, moveTopic, saveOption, saveTopic
 import { saveRiskScales, saveRiskSettings } from "@/actions/settings";
 import PageHeader from "@/components/page-header";
 import StatusBadge from "@/components/status-badge";
+import { tablePagination } from "@/lib/table";
 import { LOOKUP_KINDS, LOOKUP_META, TEXT_KINDS, type OptionTab } from "@/lib/lookups";
 import { SCALE_LIMITS, SETTING_LIMITS, type RiskScales, type RiskSettings, type ScaleKind } from "@/lib/risk";
 
@@ -168,8 +169,11 @@ function OptionTable({ kind, rows, departments }: { kind: OptionKind; rows: Opti
       title: "ลำดับ",
       key: "order",
       width: 90,
-      render: (_, r, i) => (
-        <span className="flex gap-0.5">
+      render: (_, r) => {
+        // ลำดับในรายการทั้งหมด (index ของ antd นับเฉพาะหน้าปัจจุบัน)
+        const i = rows.findIndex((x) => x.id === r.id);
+        return (
+          <span className="flex gap-0.5">
           <Button
             size="small"
             type="text"
@@ -186,8 +190,9 @@ function OptionTable({ kind, rows, departments }: { kind: OptionKind; rows: Opti
             onClick={() => run(() => moveOption(kind, r.id, 1))}
             aria-label={`เลื่อน ${r.name} ลง`}
           />
-        </span>
-      ),
+          </span>
+        );
+      },
     },
     {
       title: "ชื่อ",
@@ -277,7 +282,7 @@ function OptionTable({ kind, rows, departments }: { kind: OptionKind; rows: Opti
         size="middle"
         columns={columns}
         dataSource={rows}
-        pagination={false}
+        pagination={tablePagination(rows.length, 20)}
         rowClassName={(r) => (r.active ? "" : "opacity-60")}
         locale={{ emptyText: `ยังไม่มี${meta.label}` }}
         components={isCategory ? { ExpandIcon: TopicExpandIcon } : undefined}

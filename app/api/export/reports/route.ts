@@ -1,5 +1,6 @@
 import ExcelJS from "exceljs";
 import { canExport } from "@/lib/access";
+import { audit } from "@/lib/audit";
 import { getApiUser } from "@/lib/auth";
 import { describeFilters, getExportData, parseExportFilters } from "@/lib/export";
 
@@ -90,6 +91,12 @@ export async function GET(req: Request) {
   header(wr, `ทะเบียนความเสี่ยง (${registerRows.length} รายการ)`);
 
   const buf = await wb.xlsx.writeBuffer();
+  await audit({
+    action: "export.reports_excel",
+    actor: user,
+    target: { type: "reports", label: "รายงานรวม" },
+    summary: `ส่งออก Excel ${rows.length} เรื่อง / ทะเบียน ${registerRows.length} รายการ · ${describeFilters(filters)}`,
+  });
   const stamp = new Date().toISOString().slice(0, 10);
   return new Response(new Uint8Array(buf as ArrayBuffer), {
     headers: {

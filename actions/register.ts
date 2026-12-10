@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { fail, int, type ActionResult } from "@/lib/action-result";
+import { audit } from "@/lib/audit";
 import { requireRole } from "@/lib/auth";
 import { logRegister } from "@/lib/register-history";
 import { buddhistYear, nextCode } from "@/lib/codes";
@@ -104,6 +105,7 @@ export async function createRisk(input: RiskInput): Promise<ActionResult<{ id: n
         });
         return created;
       });
+      await audit({ action: "register.create", actor: user, target: { type: "risk", id: row.id, label: `${row.code} ${row.title}` }, summary: `สร้างรายการทะเบียน ${row.code}` });
       revalidatePath("/risk-register");
       return { ok: true, id: row.id };
     } catch (e) {
@@ -148,7 +150,10 @@ export async function updateRisk(id: number, input: RiskInput): Promise<ActionRe
         note: `แก้ไขรายการทะเบียน${notes.length ? ` · ${notes.join(" · ")}` : ""}`,
       });
     }
-  });
+    return before;
+  }).then((before) =>
+    audit({ action: "register.update", actor: user, target: { type: "risk", id, label: `${before.code} ${data.title}` }, summary: `แก้ไขรายการทะเบียน ${before.code}` }),
+  );
   revalidatePath("/risk-register", "layout");
   return { ok: true };
 }
@@ -216,6 +221,60 @@ export async function reviewRisk(input: ReviewInput): Promise<ActionResult> {
         .join(" · "),
     });
   });
+  await audit({ action: "register.review", actor: user, target: { type: "risk", id: before.id, label: `${before.code} ${before.title}` }, summary: `ทบทวนรายการทะเบียน ${before.code}` });
   revalidatePath("/risk-register", "layout");
   return { ok: true };
+}
+
+/* ---------------- ลบรายการทะเบียน (ADMIN) ---------------- */
+
+/**
+ * ลบรายการทะเบียนถาวรพร้อมประวัติของรายการ — ต้องพิมพ์รหัสทะเบียนยืนยัน
+ * เรื่องที่ผูกไว้ไม่ถูกลบ: ปลดการผูก (riskId = null) และบันทึกในประวัติของแต่ละเรื่อง
+ * (จำนวนเกิดซ้ำที่บันทึกไว้ในผลประเมินเดิมคงค่าเดิม ไม่คำนวณย้อนหลัง)
+ */
+export async function deleteRisk(id: number, confirmCode: string): Promise<ActionResult<{ unlinked: number }>> {
+  const user = await requireRole("ADMIN");
+  const riskId = int(id);
+  if (riskId == null) return fail("ไม่พบรายการทะเบียน");
+  const risk = await prisma.riskRegister.findUnique({ where: { id: riskId }, select: { id: true, code: true, title: true } });
+  if (!risk) return fail("ไม่พบรายการทะเบียน");
+  if (String(confirmCode ?? "").trim().toUpperCase() !== risk.code.toUpperCase()) {
+    return fail(`กรุณาพิมพ์รหัส ${risk.code} ให้ตรงเพื่อยืนยัน`);
+  }
+
+  let unlinked = 0;
+  try {
+    unlinked = await prisma.$transaction(async (tx) => {
+      const linked = await tx.riskReport.findMany({ where: { riskId }, select: { id: true, status: true } });
+      if (linked.length) {
+        await tx.riskReport.updateMany({ where: { riskId }, data: { riskId: null } });
+        await tx.statusHistory.createMany({
+          data: linked.map((r) => ({
+            reportId: r.id,
+            from: r.status,
+            to: r.status,
+            actorId: user.id,
+            note: `ลบรายการทะเบียน ${risk.code} ${risk.title} — เรื่องนี้ไม่ผูกกับทะเบียนแล้ว`,
+          })),
+        });
+      }
+      await tx.riskRegisterHistory.deleteMany({ where: { riskId } });
+      await tx.riskRegister.delete({ where: { id: riskId } });
+      return linked.length;
+    });
+  } catch (e) {
+    console.error(e);
+    return fail("ลบไม่สำเร็จ");
+  }
+  console.info(`[deleteRisk] ${risk.code} "${risk.title}" ลบโดยผู้ใช้ #${user.id} (ปลดการผูก ${unlinked} เรื่อง)`);
+  await audit({
+    action: "register.delete",
+    actor: user,
+    target: { type: "risk", id: risk.id, label: `${risk.code} ${risk.title}` },
+    summary: `ลบรายการทะเบียน ${risk.code} (ปลดการผูก ${unlinked} เรื่อง)`,
+    detail: { unlinked },
+  });
+  revalidatePath("/", "layout");
+  return { ok: true, unlinked };
 }

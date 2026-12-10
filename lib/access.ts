@@ -18,11 +18,32 @@ export function departmentTasksWhere(departmentId: number): Prisma.RiskReportWhe
   return { departmentId, status: { not: "SUBMITTED" } };
 }
 
-/** เงื่อนไขเรื่องที่ผู้ใช้เปิดดูได้ (docs/DESIGN.md ข้อ 8): staff ทุกเรื่อง · คนอื่น เรื่องที่ตนรายงาน + งานของหน่วยงานตน */
+/** เรื่องที่ผู้ใช้เคยมีส่วนร่วม (เป็นผู้รับผิดชอบ หรือบันทึกผลแก้ไข) — ย้ายหน่วยงานแล้วยังเปิดดูได้แบบอ่านอย่างเดียว */
+export function involvedWhere(userId: number): Prisma.RiskReportWhereInput {
+  return { OR: [{ assignees: { some: { userId } } }, { actions: { some: { createdById: userId } } }] };
+}
+
+/** ตรวจจากข้อมูลเรื่องที่โหลดมาแล้ว (assignees + actions) */
+export function isInvolved(
+  user: { id: number },
+  report: { assignees: { user: { id: number } }[]; actions: { createdById: number }[] },
+) {
+  return report.assignees.some((a) => a.user.id === user.id) || report.actions.some((a) => a.createdById === user.id);
+}
+
+/**
+ * เงื่อนไขเรื่องที่ผู้ใช้เปิดดูได้ (docs/DESIGN.md ข้อ 8)
+ * staff ทุกเรื่อง · คนอื่น เรื่องที่ตนรายงาน + งานของหน่วยงานตน + เรื่องที่ตนเคยมีส่วนร่วม
+ */
 export function reportScope(user: Pick<CurrentUser, "id" | "roles" | "departmentId">): Prisma.RiskReportWhereInput {
   if (seesAllReports(user)) return {};
-  if (user.departmentId == null) return { reporterId: user.id };
-  return { OR: [{ reporterId: user.id }, departmentTasksWhere(user.departmentId)] };
+  return {
+    OR: [
+      { reporterId: user.id },
+      involvedWhere(user.id),
+      ...(user.departmentId != null ? [departmentTasksWhere(user.departmentId)] : []),
+    ],
+  };
 }
 
 /** สมาชิกของหน่วยงานที่ได้รับมอบหมายเรื่องนี้ (ไม่จำกัด role) */

@@ -1,36 +1,27 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# ระบบรายงานและจัดการความเสี่ยงด้านการศึกษา (MEDUP Educational Risk)
 
-## Getting Started
+รายงานเหตุการณ์ความเสี่ยงด้านการศึกษา → คัดกรอง → หน่วยงานแก้ไข → ประเมินด้วย Risk Matrix 5×5 → ปิดเรื่องหรือเข้าคณะกรรมการ
+พร้อมทะเบียนความเสี่ยง แจ้งเตือน และ export (Excel / CSV / PDF)
 
-First, run the development server:
+Next.js 16 · React 19 · Ant Design 6 · Prisma 7 + MySQL/MariaDB · next-auth
+
+## เริ่มพัฒนา
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+cp .env.example .env          # ตั้ง DATABASE_URL, NEXTAUTH_SECRET
+npm run db:migrate            # สร้างตาราง
+npm run db:seed               # ข้อมูลตัวอย่าง (เครื่องพัฒนาเท่านั้น)
+npm run dev                   # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## ทดสอบ
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```bash
+npm test                      # unit test
+npm run test:integration      # integration test (สร้างฐานข้อมูลชั่วคราวเอง)
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## เอกสาร
 
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+ดู [docs/README.md](docs/README.md) ซึ่งมีคู่มือผู้ใช้ คู่มือผู้ดูแลระบบ การติดตั้งบน IIS การดูแลระบบ ข้อกำหนด โครงสร้างโค้ด และการทดสอบ

@@ -2,13 +2,13 @@
 
 import { Button, DatePicker, Form, Modal, Radio } from "antd";
 import type { Dayjs } from "dayjs";
-import { Download, FileSpreadsheet, FileText } from "lucide-react";
+import { Download, FileSpreadsheet, FileText, Printer } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 
-type Values = { format: "xlsx" | "pdf"; range?: [Dayjs | null, Dayjs | null] | null };
+type Values = { format: "xlsx" | "pdf" | "print"; range?: [Dayjs | null, Dayjs | null] | null };
 
-/** Export ตามตัวกรองปัจจุบันของหน้า + ช่วงวันที่เกิดเหตุ (Excel ดาวน์โหลดตรง, PDF เปิดหน้าพิมพ์) */
+/** Export ตามตัวกรองปัจจุบันของหน้า + ช่วงวันที่เกิดเหตุ (Excel / PDF ดาวน์โหลดตรง หรือเปิดหน้าตัวอย่างเพื่อพิมพ์) */
 export default function ExportButton() {
   const params = useSearchParams();
   const [open, setOpen] = useState(false);
@@ -23,14 +23,14 @@ export default function ExportButton() {
     }
     if (v.range?.[0]) q.set("from", v.range[0].format("YYYY-MM-DD"));
     if (v.range?.[1]) q.set("to", v.range[1].format("YYYY-MM-DD"));
-    if (v.format === "xlsx") {
-      // ดาวน์โหลดไฟล์จาก Route Handler (ไม่ใช่การเปลี่ยนหน้า)
+    if (v.format === "print") window.open(`/export/reports?${q}`, "_blank", "noopener");
+    else {
+      // ดาวน์โหลดไฟล์จาก Route Handler (ไม่ใช่การเปลี่ยนหน้า) — PDF สร้างที่เซิร์ฟเวอร์ อาจใช้เวลาสักครู่
       const a = document.createElement("a");
-      a.href = `/api/export/reports?${q}`;
+      a.href = v.format === "xlsx" ? `/api/export/reports?${q}` : `/api/export/reports/pdf?${q}`;
       a.download = "";
       a.click();
     }
-    else window.open(`/export/reports?${q}`, "_blank", "noopener");
     setOpen(false);
   };
 
@@ -52,7 +52,12 @@ export default function ExportButton() {
               </Radio>
               <Radio value="pdf">
                 <span className="inline-flex items-center gap-1.5">
-                  <FileText size={15} className="text-error-text" /> PDF — รายงานพร้อมพิมพ์ (เลือก &quot;บันทึกเป็น PDF&quot;)
+                  <FileText size={15} className="text-error-text" /> PDF — ดาวน์โหลดไฟล์รายงานพร้อมพิมพ์
+                </span>
+              </Radio>
+              <Radio value="print">
+                <span className="inline-flex items-center gap-1.5">
+                  <Printer size={15} className="text-ink-muted" /> ดูตัวอย่าง / สั่งพิมพ์
                 </span>
               </Radio>
             </Radio.Group>

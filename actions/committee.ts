@@ -4,6 +4,8 @@
 
 import { revalidatePath } from "next/cache";
 import { date, fail, int, type ActionResult } from "@/lib/action-result";
+import { audit } from "@/lib/audit";
+import { diffFields } from "@/lib/audit-actions";
 import { requireRole } from "@/lib/auth";
 import { notify, notifyDepartment } from "@/lib/notify";
 import { logRegister } from "@/lib/register-history";
@@ -77,7 +79,7 @@ export async function removeFromAgenda(meetingId: number, reportId: number): Pro
 
 /** แก้ครั้งที่ / วันเวลาประชุม — มติที่บันทึกแล้วใช้วันที่ประชุมเป็นวันที่มติ จึงปรับตามด้วย */
 export async function updateMeeting(input: { meetingId: number; meetingNo: string; meetingDate: string }): Promise<ActionResult> {
-  await requireRole("SECRETARY", "ADMIN");
+  const user = await requireRole("SECRETARY", "ADMIN");
   const id = int(input.meetingId);
   const meetingNo = input.meetingNo?.trim().slice(0, 100);
   const meetingDate = date(input.meetingDate);
@@ -87,11 +89,20 @@ export async function updateMeeting(input: { meetingId: number; meetingNo: strin
 
   try {
     await prisma.$transaction(async (tx) => {
-      const found = await tx.committeeMeeting.findUnique({ where: { id }, select: { id: true } });
+      const found = await tx.committeeMeeting.findUnique({ where: { id }, select: { id: true, meetingNo: true, meetingDate: true } });
       if (!found) throw new WorkflowError("ไม่พบการประชุม");
       await tx.committeeMeeting.update({ where: { id }, data: { meetingNo, meetingDate } });
       await tx.committeeDecision.updateMany({ where: { meetingId: id }, data: { decidedAt: meetingDate } });
-    });
+      return found;
+    }).then((before) =>
+      audit({
+        action: "committee.meeting_update",
+        actor: user,
+        target: { type: "meeting", id, label: `ครั้งที่ ${meetingNo}` },
+        summary: `แก้ไขการประชุมครั้งที่ ${meetingNo}`,
+        detail: { changes: diffFields({ meetingNo: "ครั้งที่", meetingDate: "วันที่ประชุม" }, before, { meetingNo, meetingDate }) },
+      }),
+    );
   } catch (e) {
     return fail(errorMessage(e));
   }
@@ -271,6 +282,7 @@ export async function deleteMeeting(meetingId: number): Promise<ActionResult> {
   }
   if (meeting.minutesKey) await removeFiles([meeting.minutesKey]);
   console.info(`[deleteMeeting] ครั้งที่ ${meeting.meetingNo} ลบโดยผู้ใช้ #${user.id}`);
+  await audit({ action: "committee.meeting_delete", actor: user, target: { type: "meeting", id, label: `ครั้งที่ ${meeting.meetingNo}` }, summary: `ลบการประชุมครั้งที่ ${meeting.meetingNo}` });
   refresh();
   return { ok: true };
 }

@@ -25,7 +25,11 @@ export default function LoginForm() {
     const res = await signIn("credentials", { ...values, redirect: false });
     setLoading(false);
     if (!res || res.error) {
-      setError("อีเมลหรือรหัสผ่านไม่ถูกต้อง");
+      setError(
+        res?.error === "RATE_LIMITED"
+          ? "เข้าสู่ระบบผิดหลายครั้งเกินไป กรุณารอประมาณ 15 นาทีแล้วลองใหม่"
+          : "อีเมลหรือรหัสผ่านไม่ถูกต้อง",
+      );
       return;
     }
     router.replace(safeCallback(params.get("callbackUrl")));

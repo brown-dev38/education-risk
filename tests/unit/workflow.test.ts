@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { availableTransitions, checkTransition, TRANSITIONS, type Actor, type ReportStatus, type TransitionKey } from "../lib/workflow";
+import { availableTransitions, checkTransition, findTransition, TRANSITIONS, type Actor, type ReportStatus, type TransitionKey } from "../../lib/workflow";
 
 const secretary: Actor = { roles: ["SECRETARY"] };
 const admin: Actor = { roles: ["ADMIN"] };
@@ -101,5 +101,20 @@ describe("เส้นทางเต็มตาม flowchart", () => {
     assert.equal(walk(["assign", "resultClose"], admin), "CLOSED");
     assert.equal(walk(["assign", "resultCommittee", "closeCommittee"], admin), "CLOSED");
     assert.equal(walk(["refer", "closeReferral"], admin), "CLOSED");
+  });
+});
+
+describe("findTransition", () => {
+  it("คืน transition ตาม key", () => {
+    assert.equal(findTransition("assign").to, "IN_PROGRESS");
+  });
+  it("key ที่ไม่รู้จัก → throw", () => {
+    assert.throws(() => findTransition("nope" as TransitionKey), /ไม่รู้จัก transition/);
+  });
+  it("key ไม่ซ้ำกัน", () => {
+    assert.equal(new Set(TRANSITIONS.map((t) => t.key)).size, TRANSITIONS.length);
+  });
+  it("ผู้ใช้หลายบทบาท: มีบทบาทใดบทบาทหนึ่งที่อนุญาตก็พอ", () => {
+    assert.deepEqual(checkTransition("assign", at("SUBMITTED"), { roles: ["USER", "SECRETARY"] }), { ok: true });
   });
 });

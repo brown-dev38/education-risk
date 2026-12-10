@@ -39,12 +39,15 @@ export default function FlowSteps({
   awaitingAssessment = false,
   selected,
   onSelect,
+  dates,
 }: {
   status: ReportStatus;
   referred: boolean;
   awaitingAssessment?: boolean;
   selected?: number;
   onSelect?: (step: number) => void;
+  /** วันที่ของแต่ละขั้น (แสดงใต้ชื่อขั้น) */
+  dates?: (string | null | undefined)[];
 }) {
   const cancelled = status === "CANCELLED";
   const items = cancelled ? CANCELLED_STEPS : referred ? REFERRAL_STEPS : MAIN_STEPS;
@@ -58,6 +61,7 @@ export default function FlowSteps({
       onChange={onSelect}
       items={items.map((title, i) => ({
         title,
+        content: dates?.[i] ?? undefined,
         // ขั้นที่ยังไม่ถึงคลิกไม่ได้
         disabled: !onSelect || i > current,
         status: i < current || (done && i === current) ? (cancelled && i === current ? "error" : "finish") : i === current ? "process" : "wait",

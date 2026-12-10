@@ -157,7 +157,9 @@ export function reportSections(r: ReportDetail, scales: RiskScales): ExportSecti
 
 /** CSV (UTF-8 + BOM ให้ Excel อ่านภาษาไทยได้) 3 คอลัมน์: ส่วน, หัวข้อ, ข้อมูล */
 export function sectionsToCsv(sections: ExportSection[]) {
-  const cell = (v: string) => `"${v.replace(/"/g, '""').replace(/\r?\n/g, "\n")}"`;
+  // ข้อความที่ขึ้นต้นด้วย = + - @ (หรือ tab / CR) Excel จะตีความเป็นสูตร: เติม ' นำหน้ากัน CSV injection
+  const safe = (v: string) => (/^[=+\-@\t\r]/.test(v) ? `'${v}` : v);
+  const cell = (v: string) => `"${safe(v).replace(/"/g, '""').replace(/\r?\n/g, "\n")}"`;
   const lines = [["ส่วน", "หัวข้อ", "ข้อมูล"].map(cell).join(",")];
   for (const s of sections) for (const [label, value] of s.rows) lines.push([s.title, label, value].map(cell).join(","));
   return "﻿" + lines.join("\r\n") + "\r\n";

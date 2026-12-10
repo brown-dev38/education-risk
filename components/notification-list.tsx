@@ -3,6 +3,7 @@
 import { Button, Card, Empty } from "antd";
 import { CheckCheck } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useTransition } from "react";
 import { markNotificationsRead } from "@/actions/notifications";
 import { fmtDateTime } from "@/lib/format";
@@ -10,6 +11,7 @@ import type { BellItem } from "./notification-bell";
 
 export default function NotificationList({ items }: { items: BellItem[] }) {
   const [pending, start] = useTransition();
+  const router = useRouter();
   const unread = items.filter((i) => !i.read).length;
   return (
     <Card
@@ -17,7 +19,12 @@ export default function NotificationList({ items }: { items: BellItem[] }) {
       title={`ยังไม่อ่าน ${unread} รายการ`}
       extra={
         unread > 0 && (
-          <Button icon={<CheckCheck size={14} />} loading={pending} onClick={() => start(async () => void (await markNotificationsRead()))}>
+          <Button icon={<CheckCheck size={14} />} loading={pending} onClick={() =>
+              start(async () => {
+                await markNotificationsRead();
+                router.refresh();
+              })
+            }>
             อ่านทั้งหมด
           </Button>
         )
@@ -34,7 +41,9 @@ export default function NotificationList({ items }: { items: BellItem[] }) {
                 {n.reportId ? (
                   <Link
                     href={`/reports/${n.reportId}`}
-                    onClick={() => !n.read && start(async () => void (await markNotificationsRead([n.id])))}
+                    onClick={() => {
+                      if (!n.read) void markNotificationsRead([n.id]).catch(() => undefined);
+                    }}
                     className={n.read ? "text-ink-muted!" : "text-ink!"}
                   >
                     {n.message}

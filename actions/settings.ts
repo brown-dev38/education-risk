@@ -4,6 +4,7 @@
 
 import { revalidatePath } from "next/cache";
 import { fail, int, type ActionResult } from "@/lib/action-result";
+import { audit } from "@/lib/audit";
 import { requireRole } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { parseScale, SCALE_KEYS, SCALE_LIMITS, SETTING_KEYS, SETTING_LIMITS, type RiskScales, type RiskSettings, type ScaleKind } from "@/lib/risk";
@@ -17,7 +18,7 @@ const LABEL: Record<keyof RiskSettings, string> = {
 };
 
 export async function saveRiskSettings(input: RiskSettings): Promise<ActionResult> {
-  await requireRole("ADMIN");
+  const user = await requireRole("ADMIN");
   const fields = Object.keys(SETTING_KEYS) as (keyof RiskSettings)[];
   const values = {} as RiskSettings;
   for (const f of fields) {
@@ -25,6 +26,13 @@ export async function saveRiskSettings(input: RiskSettings): Promise<ActionResul
     const { min, max } = SETTING_LIMITS[f];
     if (v == null || v < min || v > max) return fail(`${LABEL[f]} ต้องเป็นจำนวนเต็ม ${min}–${max}`);
     values[f] = v;
+  }
+  const stored = await prisma.setting.findMany({ where: { key: { in: fields.map((f) => SETTING_KEYS[f]) } } });
+  const old = new Map(stored.map((s) => [s.key, s.value]));
+  const changes: Record<string, [unknown, unknown]> = {};
+  for (const f of fields) {
+    const prev = old.get(SETTING_KEYS[f]) ?? null;
+    if (prev !== String(values[f])) changes[LABEL[f]] = [prev, values[f]];
   }
   await prisma.$transaction(
     fields.map((f) =>
@@ -35,13 +43,16 @@ export async function saveRiskSettings(input: RiskSettings): Promise<ActionResul
       }),
     ),
   );
+  if (Object.keys(changes).length) {
+    await audit({ action: "settings.criteria", actor: user, target: { type: "setting", label: "เกณฑ์ความเสี่ยง" }, summary: `แก้ไขเกณฑ์: ${Object.keys(changes).join(", ")}`, detail: { changes } });
+  }
   revalidatePath("/", "layout");
   return { ok: true };
 }
 
 /** คำอธิบายระดับ 1–5 ที่แสดงตอนชี้ที่ตัวเลขในฟอร์มประเมิน */
 export async function saveRiskScales(input: RiskScales): Promise<ActionResult> {
-  await requireRole("ADMIN");
+  const user = await requireRole("ADMIN");
   const kinds: ScaleKind[] = ["likelihood", "impact"];
   const parsed = {} as RiskScales;
   for (const k of kinds) {
@@ -59,6 +70,7 @@ export async function saveRiskScales(input: RiskScales): Promise<ActionResult> {
       return prisma.setting.upsert({ where: { key: SCALE_KEYS[k] }, create: { key: SCALE_KEYS[k], value }, update: { value } });
     }),
   );
+  await audit({ action: "settings.scales", actor: user, target: { type: "setting", label: "คำอธิบายระดับ 1–5" }, summary: "แก้ไขคำอธิบายระดับโอกาสเกิดและผลกระทบ" });
   revalidatePath("/", "layout");
   return { ok: true };
 }

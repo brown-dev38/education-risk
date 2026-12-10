@@ -63,13 +63,15 @@ export default function ReportDetailView({
   report: ReportDetail;
   extras: DetailExtras;
   /** staff = ADMIN/SECRETARY/COMMITTEE เห็นข้อมูลภายใน; USER เห็นเฉพาะเรื่องของตนแบบย่อ */
-  viewer: { id: number; roles: Role[]; staff: boolean; department: boolean };
+  /** department = สมาชิกหน่วยงานที่รับผิดชอบ (บันทึกผลได้) · involved = เคยรับผิดชอบ / บันทึกผล แต่ย้ายหน่วยงานแล้ว (อ่านอย่างเดียว) */
+  viewer: { id: number; roles: Role[]; staff: boolean; department: boolean; involved?: boolean };
   register: RegisterRow[];
   categories: Option[];
   departments: Option[];
   settings: RiskSettings;
 }) {
   const isSecretary = viewer.roles.includes("SECRETARY");
+  const deptView = viewer.department || !!viewer.involved;
   const screener = isSecretary || viewer.roles.includes("ADMIN");
   const actions = availableTransitions(report, viewer);
   const latest = report.assessments.at(-1);
@@ -82,7 +84,7 @@ export default function ReportDetailView({
     <div className="mx-auto flex max-w-350 flex-col gap-5">
       <div>
         <Link
-          href={viewer.staff ? "/reports" : viewer.department ? "/department" : "/my-reports"}
+          href={viewer.staff ? "/reports" : deptView ? "/department" : "/my-reports"}
           className="mb-2 inline-flex items-center gap-1 text-sm text-ink-muted! hover:text-primary!"
         >
           <ArrowLeft size={14} /> กลับ
@@ -151,21 +153,19 @@ export default function ReportDetailView({
           extras={extras}
         />
       ) : (
-        <Card>
-          <FlowSteps status={report.status} referred={!!report.referral} awaitingAssessment={awaiting} />
-        </Card>
+        <ReporterSteps report={report} awaiting={awaiting} />
       )}
 
       <Row gutter={[20, 20]}>
         <Col xs={24} xl={viewer.staff ? 15 : 24} className="flex flex-col gap-5">
-          {!viewer.staff && viewer.department && (
+          {!viewer.staff && deptView && (
             <Card title="งานของหน่วยงาน">
-              <DepartmentTask report={report} viewerId={viewer.id} extras={extras} />
+              <DepartmentTask report={report} viewerId={viewer.id} extras={extras} readOnly={!viewer.department} />
             </Card>
           )}
           {!viewer.staff && (
             <>
-              {!viewer.department && <Card title="สถานะ">
+              {!deptView && <Card title="สถานะ">
                 <NextStep
                   report={report}
                   actions={actions}
@@ -177,7 +177,7 @@ export default function ReportDetailView({
                   extras={extras}
                 />
               </Card>}
-              {!viewer.department && report.status === "CLOSED" && report.actions.length > 0 && (
+              {!deptView && report.status === "CLOSED" && report.actions.length > 0 && (
                 <Card title="การแก้ไขของหน่วยงาน">
                   <ActionSummary report={report} />
                 </Card>
@@ -380,10 +380,21 @@ function Assignees({ report, viewerId }: { report: ReportDetail; viewerId?: numb
 }
 
 /** มุมมองของสมาชิกหน่วยงาน: คำสั่งงาน + บันทึกผลแก้ไข (ขั้นประเมิน/ปิดเรื่องเป็นของเลขานุการ) */
-function DepartmentTask({ report, viewerId, extras }: { report: ReportDetail; viewerId: number; extras: DetailExtras }) {
+function DepartmentTask({
+  report,
+  viewerId,
+  extras,
+  readOnly = false,
+}: {
+  report: ReportDetail;
+  viewerId: number;
+  extras: DetailExtras;
+  /** ผู้ที่ย้ายหน่วยงานแล้ว: ดูได้อย่างเดียว ไม่มีฟอร์มบันทึกผล */
+  readOnly?: boolean;
+}) {
   const overdue = report.status === "IN_PROGRESS" && isOverdue(report.dueDate);
   const pending = awaitingAssessment(report);
-  const canRecord = report.status === "IN_PROGRESS" && !pending;
+  const canRecord = !readOnly && report.status === "IN_PROGRESS" && !pending;
   return (
     <div className="flex flex-col gap-4">
       <Descriptions
@@ -409,6 +420,9 @@ function DepartmentTask({ report, viewerId, extras }: { report: ReportDetail; vi
             : []),
         ]}
       />
+      {readOnly && (
+        <Alert type="info" showIcon title="คุณไม่ได้อยู่หน่วยงานที่รับผิดชอบเรื่องนี้แล้ว ดูประวัติการดำเนินงานได้อย่างเดียว" />
+      )}
       {canRecord ? (
         <div className="border-t border-line pt-4">
           {report.actions.length > 0 && (
@@ -461,6 +475,89 @@ function DepartmentTask({ report, viewerId, extras }: { report: ReportDetail; vi
         </div>
       )}
     </div>
+  );
+}
+
+const terminalStatus = (s: ReportStatus) => s === "CLOSED" || s === "CANCELLED";
+
+/** ขั้นบนแถบขั้นตอนที่รายการประวัตินี้เกิดขึ้น (รายการเดียวอาจอยู่ได้หลายขั้น เช่น ประเมินแล้วปิดเรื่อง) */
+function stepsOfHistory(h: { from: ReportStatus | null; to: ReportStatus }, referred: boolean): number[] {
+  if (h.from == null) return [0];
+  if (h.to === "CANCELLED") return [1];
+  if (referred) return h.to === "CLOSED" ? [2] : [1];
+  if (h.from === "SUBMITTED") return [STEP.screen];
+  if (h.from === h.to) return [STEP.action]; // บันทึกผลการแก้ไข
+  if (h.from === "IN_PROGRESS") return h.to === "CLOSED" ? [STEP.assess, STEP.closed] : [STEP.assess];
+  if (h.from === "COMMITTEE_REVIEW") return h.to === "CLOSED" ? [STEP.committee, STEP.closed] : [STEP.committee];
+  if (h.from === "CLOSED") return [STEP.assess]; // แก้ผลการประเมิน: ปิดเรื่อง → เข้าคณะกรรมการ
+  return [];
+}
+
+/** แถบขั้นตอนสำหรับผู้ใช้ทั่วไป: คลิกขั้นที่ผ่านมาแล้วเพื่อดูย้อนหลังว่าเกิดอะไรขึ้นเมื่อไร */
+function ReporterSteps({ report, awaiting }: { report: ReportDetail; awaiting: boolean }) {
+  const referred = !!report.referral;
+  const cancelled = report.status === "CANCELLED";
+  const current = currentStep(report.status, referred, awaiting);
+  const done = report.status === "CLOSED" || cancelled;
+  const [picked, setPicked] = useState<{ step: number; at: number } | null>(null);
+  const step = picked && picked.at === current ? picked.step : current;
+  const titles = cancelled ? CANCELLED_STEPS : referred ? REFERRAL_STEPS : MAIN_STEPS;
+
+  const byStep = titles.map((_, i) => report.history.filter((h) => stepsOfHistory(h, referred).includes(i)));
+  const dates = byStep.map((list) => (list.length ? fmtDate(list.at(-1)!.createdAt) : null));
+  const entries = byStep[step] ?? [];
+  const inProgress = step === current && !done;
+
+  return (
+    <Card>
+      <FlowSteps
+        status={report.status}
+        referred={referred}
+        awaitingAssessment={awaiting}
+        selected={step}
+        onSelect={(s) => setPicked({ step: s, at: current })}
+        dates={dates}
+      />
+      <div className="mt-5 rounded-lg border border-line p-4">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="font-semibold text-green-dark">{titles[step]}</div>
+          {inProgress ? (
+            <Tag color="processing">ขั้นปัจจุบัน</Tag>
+          ) : (
+            <span className="text-xs text-ink-muted">คลิกขั้นอื่นด้านบนเพื่อดูย้อนหลัง</span>
+          )}
+        </div>
+        {entries.length > 0 ? (
+          <Timeline
+            className="mb-0!"
+            items={entries.map((h) => ({
+              color: h.to === "CLOSED" ? "green" : h.to === "CANCELLED" ? "gray" : "#32745b",
+              content: (
+                <div className="text-sm">
+                  <div className="flex flex-wrap items-center gap-1.5 text-ink">
+                    {h.from === h.to ? (h.note ?? "บันทึกข้อมูล") : historyTitle(h)}
+                    {h.from !== h.to && <StatusBadge tone={STATUS_META[h.to].tone}>{STATUS_META[h.to].label}</StatusBadge>}
+                  </div>
+                  {h.from !== h.to && h.note && <div className="whitespace-pre-wrap text-ink-muted">{h.note}</div>}
+                  <div className="text-xs text-ink-muted">
+                    {h.actor.name ? `${h.actor.name} · ` : ""}
+                    {fmtDateTime(h.createdAt)}
+                  </div>
+                </div>
+              ),
+            }))}
+          />
+        ) : (
+          <div className="text-sm text-ink-muted">{inProgress ? "อยู่ระหว่างดำเนินการขั้นนี้" : "ไม่มีบันทึกในขั้นนี้"}</div>
+        )}
+        {step === STEP.closed && !referred && report.status === "CLOSED" && report.actions.length > 0 && (
+          <div className="mt-4 border-t border-line pt-4">
+            <div className="mb-2 text-sm font-semibold text-green-dark">การแก้ไขของหน่วยงาน</div>
+            <ActionSummary report={report} />
+          </div>
+        )}
+      </div>
+    </Card>
   );
 }
 
@@ -793,7 +890,7 @@ function StepView(props: {
   settings: RiskSettings;
   extras: DetailExtras;
 }) {
-  const { report, canEdit, extras } = props;
+  const { report, canEdit, extras, settings } = props;
   const referred = !!report.referral;
   const cancelled = report.status === "CANCELLED";
   const current = currentStep(report.status, referred, awaitingAssessment(report));
@@ -1012,6 +1109,17 @@ function StepView(props: {
             reportId={report.id}
             register={props.register}
             departments={props.departments}
+            lockDepartment={
+              terminalStatus(report.status)
+                ? "เรื่องปิดแล้ว เปลี่ยนหน่วยงานไม่ได้ (เก็บเป็นประวัติว่าหน่วยงานใดดำเนินการ)"
+                : report.actions.length > 0
+                  ? "หน่วยงานบันทึกผลการแก้ไขแล้ว เปลี่ยนหน่วยงานไม่ได้"
+                  : report.status === "IN_PROGRESS"
+                    ? null
+                    : "เปลี่ยนหน่วยงานได้เฉพาะช่วงหน่วยงานดำเนินการ"
+            }
+            lockAssignees={terminalStatus(report.status) ? "เรื่องปิดแล้ว เปลี่ยนผู้รับผิดชอบไม่ได้" : null}
+            currentAssignees={report.assignees.map((a) => a.user)}
             initial={{
               riskId: report.riskId,
               likelihood: initial?.likelihood,
@@ -1097,7 +1205,30 @@ function StepView(props: {
           </div>
         </>
       );
-      if (canEdit) edit = <EditResidual reportId={report.id} initial={{ likelihood: residual.likelihood, impact: residual.impact }} />;
+      if (canEdit) {
+        const roundAction = report.actions.find((a) => a.round === residual.round);
+        edit = (
+          <EditResidual
+            reportId={report.id}
+            initial={{
+              likelihood: residual.likelihood,
+              impact: residual.impact,
+              toCommittee: residual.needsCommittee,
+              reason: residual.decisionReason ?? undefined,
+            }}
+            outcome={roundAction?.outcome}
+            recurrenceCount={residual.recurrenceCount}
+            settings={settings}
+            canSwitch={
+              report.decisions.length > 0
+                ? "เรื่องนี้มีมติคณะกรรมการแล้ว เปลี่ยนผลการประเมินไม่ได้ (แก้ได้เฉพาะคะแนน)"
+                : report.status === (residual.needsCommittee ? "COMMITTEE_REVIEW" : "CLOSED")
+                  ? null
+                  : "สถานะเรื่องไม่ตรงกับผลการประเมินนี้ เปลี่ยนผลไม่ได้"
+            }
+          />
+        );
+      }
     } else {
       body = <Empty2>ยังไม่ได้ประเมิน</Empty2>;
     }

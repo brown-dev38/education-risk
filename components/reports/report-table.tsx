@@ -2,7 +2,7 @@
 
 import { Button, Dropdown, Input, Select, Switch, Table, Tooltip } from "antd";
 import type { TableColumnsType } from "antd";
-import { Download, Eye, FileSpreadsheet, FileText, Siren } from "lucide-react";
+import { Download, Eye, FileSpreadsheet, FileText, Printer, Siren } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import RiskBadge from "@/components/risk-badge";
@@ -13,6 +13,7 @@ import { STATUS_KEYS, STATUS_META } from "@/lib/constants";
 import { fmtDate, isOverdue } from "@/lib/format";
 import type { ReportListRow } from "@/lib/queries";
 import type { ReportStatus } from "@/lib/workflow";
+import { tablePagination } from "@/lib/table";
 
 /** ปุ่มท้ายแถว: export รายเรื่อง (ADMIN/SECRETARY/COMMITTEE) และลบ (ADMIN) */
 export type RowActions = { canExport: boolean; canDelete: boolean };
@@ -40,8 +41,8 @@ export default function ReportTable({
         rowKey="id"
         columns={cols}
         dataSource={rows}
-        pagination={rows.length > 20 ? { pageSize: 20, showSizeChanger: false } : false}
-        scroll={{ x: 1000 }}
+        pagination={tablePagination(rows.length)}
+        scroll={{ x: 1300 }}
         locale={{ emptyText }}
         rowClassName={(r) => (r.isUrgent && r.status !== "CLOSED" && r.status !== "CANCELLED" ? "bg-alert-bg" : "")}
       />
@@ -66,8 +67,17 @@ function actionsColumn(a: RowActions): TableColumnsType<ReportListRow>[number] {
                   key: "pdf",
                   icon: <FileText size={14} />,
                   label: (
+                    <a href={`/api/export/reports/${r.id}/pdf`} download={`${r.code}.pdf`}>
+                      ดาวน์โหลด PDF
+                    </a>
+                  ),
+                },
+                {
+                  key: "print",
+                  icon: <Printer size={14} />,
+                  label: (
                     <a href={`/export/reports/${r.id}`} target="_blank" rel="noopener">
-                      PDF (พิมพ์)
+                      ดูตัวอย่าง / พิมพ์
                     </a>
                   ),
                 },
@@ -163,13 +173,14 @@ const columnsFor = (windowDays?: number): TableColumnsType<ReportListRow> => [
   {
     title: "เรื่อง",
     dataIndex: "title",
-    ellipsis: true,
+    width: 340,
+    // แสดงชื่อเรื่องเต็ม (ขึ้นบรรทัดใหม่) ไม่ตัดเป็น … และไม่ล้นไปทับคอลัมน์ถัดไป
     render: (title: string, r) => (
-      <div className="min-w-0">
+      <div className="min-w-0 wrap-anywhere">
         <Link href={`/reports/${r.id}`} className="text-ink! hover:text-primary!">
           {title}
         </Link>
-        <div className="truncate text-xs text-ink-muted">
+        <div className="text-xs text-ink-muted">
           {r.category}
           {r.assignees.length > 0 && ` · ผู้รับผิดชอบ: ${r.assignees.join(", ")}`}
         </div>
@@ -180,7 +191,6 @@ const columnsFor = (windowDays?: number): TableColumnsType<ReportListRow> => [
     title: "หน่วยงาน",
     dataIndex: "department",
     width: 190,
-    ellipsis: true,
     render: (d: string | null) => d ?? <span className="text-ink-muted">ยังไม่มอบหมาย</span>,
   },
   {

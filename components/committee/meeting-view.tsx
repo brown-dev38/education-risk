@@ -13,6 +13,7 @@ import { STATUS_META } from "@/lib/constants";
 import { fmtDateTime, fmtSize } from "@/lib/format";
 import type { MeetingDetail } from "@/lib/queries";
 import { TRIGGER_LABEL, type CommitteeTrigger } from "@/lib/risk";
+import { EditDecision } from "@/components/reports/step-edit-modals";
 import DecisionRecordForm from "./decision-record-form";
 import DeleteMeetingButton from "./delete-meeting-button";
 import EditMeetingButton from "./edit-meeting-modal";
@@ -219,7 +220,10 @@ export default function MeetingView({
               <div className="mt-3 border-t border-line pt-4">
                 {decision ? (
                   <div className="text-sm">
-                    <div className="mb-1 font-medium text-green-dark">มติที่ประชุม (ปิดเรื่องแล้ว)</div>
+                    <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-medium text-green-dark">มติที่ประชุม (ปิดเรื่องแล้ว)</span>
+                      {canManage && <EditDecision decisionId={decision.id} summary={decision.summary} />}
+                    </div>
                     <p className="m-0 whitespace-pre-wrap">{decision.summary}</p>
                   </div>
                 ) : awaiting && canManage ? (

@@ -1,4 +1,4 @@
-import { reportScope } from "@/lib/access";
+import { departmentTasksWhere, involvedWhere, reportScope, seesAllReports } from "@/lib/access";
 import { getApiUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { readStoredFile } from "@/lib/storage";
@@ -11,8 +11,20 @@ export async function GET(_req: Request, ctx: RouteContext<"/api/attachments/[id
   const id = Number((await ctx.params).id);
   if (!Number.isInteger(id)) return new Response("Not found", { status: 404 });
 
+  // ผู้รายงานดาวน์โหลดได้เฉพาะไฟล์ที่ตนแนบ (ตรงกับที่หน้าเรื่องแสดง) — ไฟล์หลักฐานของหน่วยงาน/เลขานุการไม่เปิดให้ผู้รายงาน
+  // เจ้าหน้าที่เห็นทุกไฟล์ · สมาชิกหน่วยงาน / ผู้ที่เคยรับผิดชอบหรือบันทึกผล เห็นทุกไฟล์ของเรื่องนั้น
+  const where = seesAllReports(user)
+    ? { id }
+    : {
+        id,
+        OR: [
+          { uploadedById: user.id, report: { reporterId: user.id } },
+          ...(user.departmentId != null ? [{ report: departmentTasksWhere(user.departmentId) }] : []),
+          { report: involvedWhere(user.id) },
+        ],
+      };
   const file = await prisma.attachment.findFirst({
-    where: { id, report: reportScope(user) },
+    where: { AND: [where, { report: reportScope(user) }] },
   });
   if (!file) return new Response("Not found", { status: 404 });
 

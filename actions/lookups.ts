@@ -4,6 +4,7 @@
 
 import { revalidatePath } from "next/cache";
 import { fail, int, type ActionResult } from "@/lib/action-result";
+import { audit } from "@/lib/audit";
 import { requireRole } from "@/lib/auth";
 import { isLookupKind, LOOKUP_META, type LookupKind } from "@/lib/lookups";
 import { prisma } from "@/lib/prisma";
@@ -42,7 +43,7 @@ export async function saveOption(
   id: number | null,
   input: { kind: OptionKind; name: string; active: boolean; departmentId?: number | null },
 ): Promise<ActionResult> {
-  await requireRole("ADMIN");
+  const user = await requireRole("ADMIN");
   const name = clean(input.name);
   if (!name) return fail("กรุณาระบุชื่อ");
   const label =
@@ -125,6 +126,12 @@ export async function saveOption(
     console.error(e);
     return fail("บันทึกไม่สำเร็จ");
   }
+  await audit({
+    action: id == null ? "settings.option_create" : "settings.option_update",
+    actor: user,
+    target: { type: input.kind.toLowerCase(), id, label: `${label}: ${name}` },
+    summary: id == null ? `เพิ่ม${label} "${name}"` : `แก้ไข${label} "${name}"${input.active ? "" : " (ปิดใช้งาน)"}`,
+  });
   refresh();
   return { ok: true };
 }
@@ -194,7 +201,8 @@ export async function deleteOption(
   kind: OptionKind,
   id: number,
 ): Promise<ActionResult> {
-  await requireRole("ADMIN");
+  const user = await requireRole("ADMIN");
+  let deleted: string;
   if (kind === "DEPARTMENT") {
     const row = await prisma.department.findUnique({
       where: { id },
@@ -210,6 +218,7 @@ export async function deleteOption(
       );
     }
     await prisma.department.delete({ where: { id } });
+    deleted = `หน่วยงาน: ${row.name}`;
   } else if (kind === "CATEGORY") {
     const row = await prisma.riskCategory.findUnique({
       where: { id },
@@ -223,6 +232,7 @@ export async function deleteOption(
       );
     }
     await prisma.riskCategory.delete({ where: { id } });
+    deleted = `หมวดความเสี่ยงหลัก: ${row.name}`;
   } else {
     const row = await prisma.lookupOption.findUnique({
       where: { id },
@@ -235,7 +245,9 @@ export async function deleteOption(
       );
     }
     await prisma.lookupOption.delete({ where: { id } });
+    deleted = `${isLookupKind(row.kind) ? LOOKUP_META[row.kind].label : row.kind}: ${row.name}`;
   }
+  await audit({ action: "settings.option_delete", actor: user, target: { type: kind.toLowerCase(), id, label: deleted }, summary: `ลบ${deleted}` });
   refresh();
   return { ok: true };
 }
@@ -247,7 +259,7 @@ export async function saveTopic(
   id: number | null,
   input: { categoryId: number; name: string; active: boolean },
 ): Promise<ActionResult> {
-  await requireRole("ADMIN");
+  const user = await requireRole("ADMIN");
   const name = clean(input.name);
   if (!name) return fail("กรุณาระบุชื่อประเด็นย่อย");
   const categoryId = int(input.categoryId);
@@ -268,6 +280,12 @@ export async function saveTopic(
     console.error(e);
     return fail("บันทึกไม่สำเร็จ");
   }
+  await audit({
+    action: id == null ? "settings.option_create" : "settings.option_update",
+    actor: user,
+    target: { type: "topic", id, label: `ประเด็นย่อย: ${name}` },
+    summary: `${id == null ? "เพิ่ม" : "แก้ไข"}ประเด็นย่อย "${name}"${input.active ? "" : " (ปิดใช้งาน)"}`,
+  });
   refresh();
   return { ok: true };
 }
@@ -295,13 +313,14 @@ export async function moveTopic(id: number, dir: -1 | 1): Promise<ActionResult> 
 
 /** ลบได้เฉพาะประเด็นย่อยที่ยังไม่มีเรื่องใช้ ถ้าใช้แล้วให้ปิดใช้งานแทน */
 export async function deleteTopic(id: number): Promise<ActionResult> {
-  await requireRole("ADMIN");
+  const user = await requireRole("ADMIN");
   const row = await prisma.categoryTopic.findUnique({ where: { id }, include: { _count: { select: { reports: true } } } });
   if (!row) return fail("ไม่พบประเด็นย่อยนี้");
   if (row._count.reports > 0) {
     return fail(`"${row.name}" ถูกใช้ใน ${row._count.reports} เรื่องแล้ว จึงลบไม่ได้ ให้ปิดใช้งานแทน`);
   }
   await prisma.categoryTopic.delete({ where: { id } });
+  await audit({ action: "settings.option_delete", actor: user, target: { type: "topic", id, label: `ประเด็นย่อย: ${row.name}` }, summary: `ลบประเด็นย่อย "${row.name}"` });
   refresh();
   return { ok: true };
 }

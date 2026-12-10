@@ -11,6 +11,7 @@ import PageHeader from "@/components/page-header";
 import StatusBadge from "@/components/status-badge";
 import { ALL_ROLES, ROLE_META } from "@/lib/constants";
 import type { Role } from "@/lib/workflow";
+import { tablePagination } from "@/lib/table";
 
 type Row = { id: number; email: string; name: string; role: Role; departmentId: number | null; department: string | null; active: boolean };
 
@@ -103,7 +104,7 @@ export default function UsersView({ users, departments, meId }: { users: Row[]; 
           rowKey="id"
           columns={columns}
           dataSource={filtered}
-          pagination={filtered.length > 20 ? { pageSize: 20 } : false}
+          pagination={tablePagination(filtered.length)}
           rowClassName={(u) => (u.active ? "" : "opacity-60")}
           scroll={{ x: 700 }}
         />
@@ -142,7 +143,14 @@ function UserModal({
     try {
       const res = await saveUser(row?.id ?? null, { ...v, departmentId: v.departmentId ?? null });
       if (!res.ok) return void toast.error(res.error);
-      toast.success(row ? "บันทึกแล้ว" : "เพิ่มผู้ใช้แล้ว");
+      toast.success(
+        res.unassigned
+          ? `บันทึกแล้ว · ถอดออกจากผู้รับผิดชอบงานที่ยังไม่ปิดของหน่วยงานเดิม ${res.unassigned} เรื่อง (แจ้งเลขานุการแล้ว)`
+          : row
+            ? "บันทึกแล้ว"
+            : "เพิ่มผู้ใช้แล้ว",
+        { duration: res.unassigned ? 6000 : 3000 },
+      );
       onClose();
       router.refresh();
     } finally {

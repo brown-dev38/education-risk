@@ -80,10 +80,18 @@ body {
 .print-table tr {
   break-inside: avoid;
 }
+/* กระดาษ: รายงานรวม = A4 แนวนอน, เรื่องเดียว = A4 แนวตั้ง (named page) · ขอบล่างเผื่อเลขหน้าของไฟล์ PDF */
+@page {
+  size: A4 landscape;
+  margin: 12mm 12mm 16mm;
+}
+@page portrait {
+  size: A4 portrait;
+  margin: 14mm 14mm 16mm;
+}
 @media print {
-  @page {
-    size: A4 landscape;
-    margin: 12mm;
+  .print-portrait {
+    page: portrait;
   }
   .no-print {
     display: none !important;
@@ -99,4 +107,10 @@ body {
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
+}
+
+/* sidebar: เลื่อนเฉพาะรายการเมนู แถบเลื่อนบางกลืนกับพื้นเข้ม */
+.app-sider-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(255 255 255 / 0.22) transparent;
 }

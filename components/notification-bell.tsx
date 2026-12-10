@@ -60,8 +60,12 @@ export default function NotificationBell(initial: BellData) {
 
   const openItem = (n: BellItem) => {
     setOpen(false);
-    if (!n.read) markRead([n.id]);
+    // เปลี่ยนหน้าก่อน แล้วค่อยทำเครื่องหมายอ่าน (ไม่ใช้ transition เพื่อไม่ให้หน่วงการเปลี่ยนหน้า)
     router.push(n.reportId ? `/reports/${n.reportId}` : "/notifications");
+    if (!n.read) {
+      setLive({ unread: Math.max(0, unread - 1), items: items.map((x) => (x.id === n.id ? { ...x, read: true } : x)) });
+      void markNotificationsRead([n.id]).then(refresh, () => undefined);
+    }
   };
 
   const content = (
