@@ -55,7 +55,7 @@
       แล้วค่อยบันทึกรายงานในระบบเมื่อเปิดใช้งาน
     </div>
     <p class="muted">หน้านี้จะลองโหลดใหม่อัตโนมัติทุก 1 นาที</p>
-    <button type="button" onclick="location.reload()">ลองอีกครั้ง</button>
+    <button type="button" onclick="if(/\/(app_offline\.htm|maintenance\.html)$/i.test(location.pathname)){location.href='/'}else{location.reload()}">ลองอีกครั้ง</button>
   </main>
 </body>
 </html>
